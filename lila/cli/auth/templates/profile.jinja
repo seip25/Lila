@@ -9,7 +9,8 @@
           class="text-2xl font-black bg-gradient-to-r from-lila-800 via-lila-700 to-lila-500 dark:from-[#e5c2ff] dark:via-lila-300 dark:to-indigo-400 bg-clip-text text-transparent">Lila</a>
       </h3>
       <div class="flex items-center gap-2">
-        <span class="text-sm font-semibold px-3 py-1 bg-lila-100/80 dark:bg-lila-300/15 text-lila-700 dark:text-lila-300 rounded-full">{{ user.name }}</span>
+        <x-badge color="lila">{{ user.name }}</x-badge>
+        <x-theme-toggle />
       </div>
     </div>
   </header>
@@ -18,7 +19,7 @@
   <div class="max-w-7xl w-full mx-auto px-4 py-8 flex-1 grid grid-cols-1 md:grid-cols-4 gap-8">
     <!-- Sidebar Menu -->
     <aside class="md:col-span-1 flex flex-col gap-2">
-      <div class="card p-4 space-y-1">
+      <x-card class="p-4 space-y-1">
         <h4 class="text-xs font-black uppercase text-slate-400 px-3 mb-2 tracking-wider">{{ translate['menu'] | default('Menu') }}</h4>
 
         <a href="/dashboard"
@@ -44,99 +45,75 @@
 
         <hr class="border-slate-200 dark:border-slate-800 my-2" />
 
-        <a href="/logout" data-no-router class="flex btn-secondary transition-all text-xs justify-center">
+        <x-button href="/logout" variant="secondary" size="sm" no-router class="w-full justify-center">
           {{ translate['logout'] | default('Log Out') }}
-        </a>
-      </div>
+        </x-button>
+      </x-card>
     </aside>
 
     <!-- Main Content -->
     {{ csrf_input | safe }}
 
     <main class="md:col-span-3 flex flex-col gap-6">
-      <article class="card p-8 flex flex-col gap-6">
+      <x-card class="p-8 flex flex-col gap-6">
         <div>
-          <h1 class="text-3xl font-black text-slate-850 dark:text-slate-100 tracking-tight">{{ translate['profile'] | default('Profile') }}
-          </h1>
+          <h1 class="text-3xl font-black text-slate-850 dark:text-slate-100 tracking-tight">{{ translate['profile'] | default('Profile') }}</h1>
           <p class="text-xs text-slate-400 mt-1">{{ translate['manage_profile_desc'] | default('Manage your account details and security settings.') }}</p>
         </div>
 
         <div
           class="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <p class="text-sm"><strong class="font-bold text-slate-500 mr-1">{{ translate['name'] | default('Name') }}:</strong> {{ user.name }}
-          </p>
+          <p class="text-sm"><strong class="font-bold text-slate-500 mr-1">{{ translate['name'] | default('Name') }}:</strong> {{ user.name }}</p>
           <p class="text-sm"><strong class="font-bold text-slate-500 mr-1">{{ translate['email'] | default('Email Address') }}:</strong> {{ user.email }}</p>
         </div>
 
-        <form id="update-profile-form" class="space-y-6" action="/profile" method="post" data-lila-form
-          data-reset="password,password_2">
+        <x-form id="update-profile-form" action="/profile" method="post" reset="password,password_2" class="space-y-6">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label for="name"
-                class="block text-sm font-bold text-slate-600 dark:text-slate-400 mb-2">{{ translate['full_name'] | default(translate['name'] | default('Name')) }}</label>
-              <input type="text" id="name" name="name" class="input-lila" required value="{{ user.name }}" />
-            </div>
-            <div>
-              <label for="email" class="block text-sm font-bold text-slate-600 dark:text-slate-400 mb-2">{{ translate['email'] | default('Email Address') }}</label>
-              <input type="email" id="email" name="email" class="input-lila opacity-60 cursor-not-allowed" required
-                value="{{ user.email }}" disabled />
-            </div>
+            <x-input type="text" id="name" name="name" :label="translate['full_name'] | default(translate['name'] | default('Name'))" :value="user.name" required />
+            <x-input type="email" id="email" name="email" :label="translate['email'] | default('Email Address')" :value="user.email" class="opacity-60 cursor-not-allowed" disabled required />
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label for="password"
-                class="block text-sm font-bold text-slate-600 dark:text-slate-400 mb-2">{{ translate['password'] | default('Password') }}
-                ({{ translate['current'] | default('Current') }})</label>
-              <input type="password" id="password" name="password" class="input-lila" required placeholder="••••••••" />
-            </div>
-            <div>
-              <label for="password_2"
-                class="block text-sm font-bold text-slate-600 dark:text-slate-400 mb-2">{{ translate['new_password'] | default('New password') }}
-                ({{ translate['optional'] | default('Optional') }})</label>
-              <input type="password" id="password_2" name="password_2" class="input-lila" placeholder="••••••••" />
-            </div>
+            <x-input type="password" id="password" name="password" :label="(translate['password'] | default('Password')) ~ ' (' ~ (translate['current'] | default('Current')) ~ ')'" placeholder="••••••••" required />
+            <x-input type="password" id="password_2" name="password_2" :label="(translate['new_password'] | default('New password')) ~ ' (' ~ (translate['optional'] | default('Optional')) ~ ')'" placeholder="••••••••" />
           </div>
 
           <div class="flex items-center justify-between gap-4 pt-2">
             <p id="message" data-message hidden></p>
-            <button type="submit" class="btn btn-primary text-xs cursor-pointer">
+            <x-button type="submit" variant="primary" size="sm">
               {{ translate['save'] | default('Save') }}
-            </button>
+            </x-button>
           </div>
-        </form>
+        </x-form>
 
         <hr class="border-slate-250 dark:border-slate-800 my-4" />
 
         <div class="border border-red-200 dark:border-red-950/40 rounded-2xl p-6 bg-red-50/20 dark:bg-red-950/10">
           <h4 class="text-lg font-black text-red-600 dark:text-red-400 mb-2">{{ translate['danger_zone'] | default('Danger Zone') }}</h4>
-          <p class="text-xs text-slate-500 mb-4">{{ translate['once_you_delete_your_account_there_is_no_going_back'] | default('Once you delete your account, there is no going back.') }}
-          </p>
+          <p class="text-xs text-slate-500 mb-4">{{ translate['once_you_delete_your_account_there_is_no_going_back'] | default('Once you delete your account, there is no going back.') }}</p>
 
-          <form id="delete-account-form" action="/delete-account" method="post" data-lila-form
-            data-confirm="{{ translate['once_you_delete_your_account_there_is_no_going_back'] | default('Once you delete your account, there is no going back.') }}"
-            data-redirect="/register" data-no-router>
-            <button type="button" class="btn btn-secondary text-xs cursor-pointer" id="show-delete-password"
+          <x-form id="delete-account-form" action="/delete-account" method="post"
+            :confirm="translate['once_you_delete_your_account_there_is_no_going_back'] | default('Once you delete your account, there is no going back.')"
+            redirect="/register" no-router>
+            <x-button type="button" variant="secondary" size="sm" id="show-delete-password"
               data-toggle-hidden="#delete-password-div" aria-expanded="false">
               {{ translate['delete account'] | default('Delete Account') }}
-            </button>
+            </x-button>
 
             <div id="delete-password-div" hidden class="mt-4 space-y-4">
               <div class="max-w-sm">
-                <label for="delete-password"
-                  class="block text-sm font-bold text-slate-600 dark:text-slate-400 mb-2">{{ translate['password'] | default('Password') }}</label>
-                <input type="password" id="delete-password" name="password" class="input-lila" required placeholder="••••••••" />
+                <x-input type="password" id="delete-password" name="password" :label="translate['password'] | default('Password')" placeholder="••••••••" required />
               </div>
               <div class="flex items-center gap-4">
-                <button type="submit" class="btn btn-danger text-xs cursor-pointer">
+                <x-button type="submit" variant="danger" size="sm">
                   {{ translate['delete account'] | default('Delete Account') }}
-                </button>
+                </x-button>
                 <p id="delete-message" data-message hidden></p>
               </div>
             </div>
-          </form>
+          </x-form>
         </div>
-      </article>
+      </x-card>
     </main>
   </div>
 </div>

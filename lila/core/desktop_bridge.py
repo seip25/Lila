@@ -83,7 +83,7 @@ def check_update(url: Optional[str], current: Optional[str], timeout: float = 8.
 
 def download_verified(url: str, sha256: str, timeout: float = 120.0) -> str:
     """Downloads the installer to a temp file and checks its SHA-256."""
-    if not url.startswith("https://") and not url.startswith("http://127.0.0.1"):
+    if not url.startswith("https://") and not url.startswith("http://127.0.0.1") and not url.startswith("http://localhost"):
         raise ValueError("installer URL must use https")
     if not sha256 or len(sha256) != 64:
         raise ValueError("missing sha256 in the update manifest")
@@ -117,6 +117,11 @@ def _open_path(path: str) -> None:
         subprocess.Popen(["xdg-open", path])
 
 
+def _ps_single_quoted(value: str) -> str:
+    clean = str(value or "").replace("\r", " ").replace("\n", " ").replace("'", "''")
+    return f"'{clean}'"
+
+
 def notify(title: str, message: str = "") -> bool:
     """Native notification (macOS osascript, Linux notify-send, Windows tray balloon)."""
     title = str(title or "")[:120]
@@ -131,13 +136,53 @@ def notify(title: str, message: str = "") -> bool:
                 "Add-Type -AssemblyName System.Windows.Forms;"
                 "$n=New-Object System.Windows.Forms.NotifyIcon;"
                 "$n.Icon=[System.Drawing.SystemIcons]::Information;$n.Visible=$true;"
-                f"$n.ShowBalloonTip(5000,{json.dumps(title)},{json.dumps(message or ' ')},'Info');"
+                f"$n.ShowBalloonTip(5000,{_ps_single_quoted(title)},{_ps_single_quoted(message or ' ')},'Info');"
                 "Start-Sleep -s 6;$n.Dispose()"
             )
             subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             return True
         subprocess.Popen(["notify-send", title, message])
+        return True
+    except Exception:
+        return False
+
+
+def load_window_geometry() -> Optional[Dict[str, int]]:
+    try:
+        from lila.core.desktop_reports import load_preferences
+
+        prefs = load_preferences()
+        geom = prefs.get("window_geometry")
+        if not isinstance(geom, dict):
+            return None
+        w = int(geom.get("width") or 0)
+        h = int(geom.get("height") or 0)
+        if w < 240 or h < 180:
+            return None
+        out = {"width": w, "height": h}
+        if geom.get("x") is not None and geom.get("y") is not None:
+            out["x"] = int(geom["x"])
+            out["y"] = int(geom["y"])
+        return out
+    except Exception:
+        return None
+
+
+def save_window_geometry(width: int, height: int, x: Optional[int] = None, y: Optional[int] = None) -> bool:
+    try:
+        from lila.core.desktop_reports import load_preferences, save_preferences
+
+        w, h = int(width), int(height)
+        if w < 240 or h < 180:
+            return False
+        prefs = load_preferences()
+        geom: Dict[str, int] = {"width": w, "height": h}
+        if x is not None and y is not None:
+            geom["x"] = int(x)
+            geom["y"] = int(y)
+        prefs["window_geometry"] = geom
+        save_preferences(prefs)
         return True
     except Exception:
         return False
@@ -229,6 +274,11 @@ class DesktopBridge:
             _open_path(path)
         except Exception as exc:
             return {"ok": False, "reason": str(exc)}
+        try:
+            from lila.core.sse import signal_shutdown
+            signal_shutdown()
+        except Exception:
+            pass
         windows = _windows()
         if windows:
             try:
@@ -426,3 +476,13 @@ class DesktopBridge:
             return revoke_lan_sessions()
         except Exception as exc:
             return {"revoked": 0, "running": False, "reason": str(exc)}
+
+    def print_page(self) -> bool:
+        windows = _windows()
+        if not windows:
+            return False
+        try:
+            windows[0].evaluate_js("window.print()")
+            return True
+        except Exception:
+            return False

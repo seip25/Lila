@@ -1,0 +1,10 @@
+<dialog{{ attrs.merge("m-auto rounded-2xl p-0 bg-surface dark:bg-surface-dark border border-slate-200 dark:border-slate-800 shadow-xl max-w-lg w-full backdrop:bg-slate-950/40") }}>
+  <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800">
+    <h3{% if title_id is defined and title_id %} id="{{ title_id }}"{% endif %} class="text-lg font-bold text-slate-900 dark:text-white">{{ title | default("") }}</h3>
+    <button type="button" data-close-modal aria-label="Close" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl cursor-pointer">&times;</button>
+  </div>
+  <div class="px-6 py-4">{{ slot }}</div>
+  {% if slots.footer %}
+  <div class="px-6 py-4 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2">{{ slots.footer }}</div>
+  {% endif %}
+</dialog>

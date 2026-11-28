@@ -311,6 +311,10 @@ class App(Starlette):
         if self._csrf:
             middleware_stack.append(Middleware(PureASGICSRFMiddleware))
 
+        from lila.core.flash import PureASGIFlashMiddleware
+
+        middleware_stack.append(Middleware(PureASGIFlashMiddleware))
+
         if cors:
             cors_conf = cors if isinstance(cors, dict) else {
                 "allow_origins": ["*"],
@@ -794,7 +798,7 @@ class App(Starlette):
             wanted.append(("/metrics", obs.metrics_endpoint))
         for path, endpoint in wanted:
             if path not in existing:
-                self.router.routes.append(Route(path, endpoint=endpoint, methods=["GET"], include_in_schema=False))
+                self._append_route(Route(path, endpoint=endpoint, methods=["GET"], include_in_schema=False))
 
     async def _internal_startup(self):
         """Framework services started with the app (all cheap / optional)."""

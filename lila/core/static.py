@@ -119,6 +119,27 @@ def clear_cache() -> None:
 _ENCODING_SUFFIX = {"br": ".br", "gzip": ".gz"}
 
 
+def _encoded_etag(etag: str, encoding: str) -> str:
+    if not etag:
+        return ""
+    if etag.endswith('"'):
+        return f'{etag[:-1]}-{encoding}"'
+    return f"{etag}-{encoding}"
+
+
+def _etag_matches(if_none_match: str, etag: str) -> bool:
+    if not if_none_match or not etag:
+        return False
+    target = etag.removeprefix("W/").strip()
+    for part in if_none_match.split(","):
+        candidate = part.strip()
+        if candidate == "*":
+            return True
+        if candidate == etag or candidate.removeprefix("W/").strip() == target:
+            return True
+    return False
+
+
 class LilaStaticFiles(StaticFiles):
     """StaticFiles with precompressed siblings and cached on-the-fly compression."""
 
@@ -131,8 +152,11 @@ class LilaStaticFiles(StaticFiles):
         if "range" in headers:
             return response
         accept = headers.get("accept-encoding", "")
+        if_none_match = headers.get("if-none-match", "")
         media_type = response.media_type or ""
         path = str(full_path)
+        base_etag = response.headers.get("etag", "")
+        last_mod = response.headers.get("last-modified", "")
 
         # 1. Files compressed ahead of time by `lila optimize`.
         for encoding in precompressed_encoding(accept):
@@ -143,11 +167,21 @@ class LilaStaticFiles(StaticFiles):
                 continue
             if sibling_stat.st_mtime < stat_result.st_mtime:
                 continue  # stale: the original changed after `lila optimize`
+            enc_etag = _encoded_etag(base_etag, encoding)
+            if _etag_matches(if_none_match, enc_etag):
+                not_mod = Response(status_code=304)
+                not_mod.headers["etag"] = enc_etag
+                not_mod.headers["vary"] = "Accept-Encoding"
+                if last_mod:
+                    not_mod.headers["last-modified"] = last_mod
+                return not_mod
             pre = FileResponse(sibling, stat_result=sibling_stat, media_type=media_type)
             pre.headers["content-encoding"] = encoding
             pre.headers["vary"] = "Accept-Encoding"
-            pre.headers["etag"] = response.headers.get("etag", "") + f'-{encoding}'
-            pre.headers["last-modified"] = response.headers.get("last-modified", "")
+            if enc_etag:
+                pre.headers["etag"] = enc_etag
+            if last_mod:
+                pre.headers["last-modified"] = last_mod
             return pre
 
         # 2. Text assets compressed once and cached in memory.
@@ -157,6 +191,15 @@ class LilaStaticFiles(StaticFiles):
         if stat_result.st_size < 512:
             return response
 
+        enc_etag = _encoded_etag(base_etag, encoding)
+        if _etag_matches(if_none_match, enc_etag):
+            not_mod = Response(status_code=304)
+            not_mod.headers["etag"] = enc_etag
+            not_mod.headers["vary"] = "Accept-Encoding"
+            if last_mod:
+                not_mod.headers["last-modified"] = last_mod
+            return not_mod
+
         def _load() -> bytes:
             with open(path, "rb") as fh:
                 return fh.read()
@@ -165,9 +208,10 @@ class LilaStaticFiles(StaticFiles):
         out = Response(content=body, media_type=media_type, status_code=200)
         out.headers["content-encoding"] = encoding
         out.headers["vary"] = "Accept-Encoding"
-        for name in ("etag", "last-modified"):
-            if name in response.headers:
-                out.headers[name] = response.headers[name] + (f"-{encoding}" if name == "etag" else "")
+        if enc_etag:
+            out.headers["etag"] = enc_etag
+        if last_mod:
+            out.headers["last-modified"] = last_mod
         return out
 
 

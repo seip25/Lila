@@ -804,6 +804,22 @@ async def contact_submit(request: Request):
       </ul>
 
 
+      <h3 class="mt-8 text-2xl font-semibold">JinjaX-Style Components &amp; Flash Messages</h3>
+      <p>
+        Create reusable templates in <code>resources/html/components/</code> (or use Lila's built-in
+        <code>&lt;x-card&gt;</code>, <code>&lt;x-alert&gt;</code>, <code>&lt;x-badge&gt;</code>,
+        <code>&lt;x-button&gt;</code>, <code>&lt;x-form&gt;</code>, <code>&lt;x-input&gt;</code>,
+        <code>&lt;x-textarea&gt;</code>, <code>&lt;x-select&gt;</code>, <code>&lt;x-checkbox&gt;</code>,
+        <code>&lt;x-datatable&gt;</code>, <code>&lt;x-carousel&gt;</code>, <code>&lt;x-pagination&gt;</code>,
+        <code>&lt;x-modal&gt;</code>, <code>&lt;x-drawer&gt;</code>, <code>&lt;x-theme-toggle&gt;</code>,
+        <code>&lt;x-spinner&gt;</code>, and <code>&lt;x-skeleton&gt;</code>) and invoke them
+        as HTML tags with <code>:prop="expr"</code>, <code>attrs.merge("...")</code>, and named
+        <code>&lt;x-slot name="footer"&gt;</code> blocks. Both <code>lila auth</code> and <code>lila crud</code>
+        generate Jinja templates using these components by default. Use <code>request.flash("Saved", "success")</code> in route
+        handlers before redirecting to automatically display signed single-use toast notifications on the next render,
+        while <code>X-Lila-Partial: 1</code> renders only the fragment without wrapping the base layout.
+      </p>
+
       <h3 class="mt-8 text-2xl font-semibold">Performance Notes</h3>
       <p>
         Templates are rendered by a single Jinja2 environment (auto-reload only in debug). Under

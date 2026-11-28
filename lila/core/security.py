@@ -4,6 +4,7 @@ Provides optional sanitization, path traversal checks, and security headers.
 
 import html
 import os
+import posixpath
 import re
 from typing import Any, Union
 
@@ -56,10 +57,17 @@ class Security:
         """Checks if a path attempts directory traversal or escapes the base."""
         if not path_str:
             return False
-        normalized = os.path.normpath(str(path_str).replace("\\", "/"))
-        if normalized in ("..", ".") or normalized.startswith("../") or "/../" in normalized:
+        raw = str(path_str)
+        slash_path = raw.replace("\\", "/")
+        normalized = posixpath.normpath(slash_path)
+        if (
+            normalized in ("..", ".")
+            or normalized.startswith("../")
+            or "/../" in normalized
+            or normalized.startswith("/")
+        ):
             return False
-        if os.path.isabs(path_str):
+        if os.path.isabs(raw):
             return False
         if len(normalized) > 1 and normalized[1] == ":":
             return False

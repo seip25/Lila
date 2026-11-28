@@ -1,0 +1,13 @@
+{% if model is defined and model %}
+{{ form(model, action=action | default(""), method=method | default("post"), values=values | default(none), errors=errors | default(none), submit=submit | default("Save"), fields=fields | default(none), exclude=exclude | default(()), id=attrs.get("id"), snackbar=snackbar | default(false), toast=toast | default(none), redirect=redirect | default(none), reset=reset | default(false), target=target | default(none), message=message if message is defined else true, columns=columns | default(1), attrs=attrs) }}
+{% else %}
+{% set _raw_method = (method | default("post")) | lower %}
+{% set _html_method = "get" if _raw_method == "get" else "post" %}
+<form{% if action is defined and action %} action="{{ action }}"{% endif %} method="{{ _html_method }}"{% if _raw_method not in ("get", "post") %} data-method="{{ _raw_method | upper }}"{% endif %}{% if not attrs.get("data-lila-form") %} data-lila-form{% endif %}{% if snackbar is defined and snackbar %} data-snackbar="{{ snackbar if snackbar is string else 'true' }}"{% endif %}{% if toast is defined and toast %} data-toast="{{ toast }}"{% endif %}{% if toast_error is defined and toast_error %} data-toast-error="{{ toast_error }}"{% endif %}{% if redirect is defined and redirect %} data-redirect="{{ redirect }}"{% endif %}{% if redirect_delay is defined and redirect_delay %} data-redirect-delay="{{ redirect_delay }}"{% endif %}{% if reset is defined and reset %} data-reset{% if reset is string %}="{{ reset }}"{% endif %}{% endif %}{% if confirm is defined and confirm %} data-confirm="{{ confirm if confirm is string else 'Are you sure?' }}"{% endif %}{% if target is defined and target %} data-target="{{ target }}"{% endif %}{% if swap is defined and swap %} data-swap="{{ swap }}"{% endif %}{% if refresh is defined and refresh %} data-refresh="{{ refresh }}"{% endif %}{% if callback is defined and callback %} data-callback="{{ callback }}"{% endif %}{% if no_router is defined and no_router %} data-no-router{% endif %}{{ attrs.merge("space-y-4") }}>
+  {% if csrf is not defined or csrf %}{{ csrf_input | default('') }}{% endif %}
+  {{ slot }}
+  {% if message is defined and message %}
+  <div data-message hidden></div>
+  {% endif %}
+</form>
+{% endif %}

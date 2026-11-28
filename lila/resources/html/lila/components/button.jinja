@@ -1,0 +1,28 @@
+{% set _variant = variant | default("primary") %}
+{% set _size = size | default("md") %}
+{% set _sizes = {
+  "sm": "px-3 py-1.5 text-xs",
+  "md": "",
+  "lg": "px-6 py-3 text-base",
+  "icon": "p-2.5"
+} %}
+{% set _variants = {
+  "primary": "btn btn-primary",
+  "secondary": "btn btn-secondary",
+  "outline": "btn btn-outline",
+  "ghost": "btn hover:bg-slate-100 dark:hover:bg-slate-800",
+  "danger": "btn btn-danger",
+  "error": "btn btn-error",
+  "success": "btn btn-success",
+  "warning": "btn btn-warning",
+  "info": "btn btn-info",
+  "light": "btn btn-light",
+  "dark": "btn btn-dark",
+  "link": "lila-link inline-flex items-center gap-1.5 font-semibold"
+} %}
+{% set _cls = (_variants.get(_variant, "btn btn-primary") ~ " " ~ _sizes.get(_size, "")).strip() %}
+{% if href is defined and href %}
+<a href="{{ href }}"{{ attrs.merge(_cls) }}{% if action is defined and action %} data-action="{{ action }}"{% endif %}{% if method is defined and method %} data-method="{{ method }}"{% endif %}{% if confirm is defined and confirm %} data-confirm="{{ confirm if confirm is string else 'Are you sure?' }}"{% endif %}{% if body is defined and body %} data-body="{{ body if body is string else (body | tojson) }}"{% endif %}{% if target is defined and target %} data-target="{{ target }}"{% endif %}{% if swap is defined and swap %} data-swap="{{ swap }}"{% endif %}{% if refresh is defined and refresh %} data-refresh="{{ refresh }}"{% endif %}{% if no_router is defined and no_router %} data-no-router{% endif %}>{{ slot }}</a>
+{% else %}
+<button type="{{ type | default('button') }}"{{ attrs.merge(_cls) }}{% if disabled is defined and disabled %} disabled{% endif %}{% if loading_text is defined and loading_text %} data-loading-text="{{ loading_text }}"{% endif %}{% if action is defined and action %} data-action="{{ action }}"{% endif %}{% if method is defined and method %} data-method="{{ method }}"{% endif %}{% if confirm is defined and confirm %} data-confirm="{{ confirm if confirm is string else 'Are you sure?' }}"{% endif %}{% if body is defined and body %} data-body="{{ body if body is string else (body | tojson) }}"{% endif %}{% if target is defined and target %} data-target="{{ target }}"{% endif %}{% if swap is defined and swap %} data-swap="{{ swap }}"{% endif %}{% if refresh is defined and refresh %} data-refresh="{{ refresh }}"{% endif %}{% if redirect is defined and redirect %} data-redirect="{{ redirect }}"{% endif %}{% if toast is defined and toast %} data-toast="{{ toast }}"{% endif %}{% if snackbar is defined and snackbar %} data-snackbar="{{ snackbar if snackbar is string else 'true' }}"{% endif %}>{{ slot }}</button>
+{% endif %}

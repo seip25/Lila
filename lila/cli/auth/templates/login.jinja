@@ -1,6 +1,6 @@
 <main
     class="min-h-screen bg-bg-body dark:bg-bg-body-dark flex flex-col justify-center items-center px-4 py-12 transition-colors duration-300 font-sans">
-    <div class="card w-full max-w-md p-8 shadow-lg">
+    <x-card class="w-full max-w-md p-8 shadow-lg">
         <div class="flex flex-col items-center mb-6">
             <img src="{{ public('img/lila-128.webp') }}" alt="Lila" width="48" height="48"
                 class="bg-white p-1 rounded-2xl shadow-sm mb-2">
@@ -23,34 +23,29 @@
             </span>
         </div>
 
-        <form id="login-form" class="space-y-4" action="/login" method="post" data-lila-form
-            data-toast="{{ translate['welcome'] | default('Welcome') }}" data-toast-error="{{ translate['error'] | default('Error') }}"
-            data-redirect="/dashboard">
-            {{ csrf_input | safe }}
-            <div>
-                <label for="email"
-                    class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">{{ translate['email'] | default('Email Address') }}</label>
-                <input type="email" id="email" name="email"
-                    class="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300 text-sm"
-                    required placeholder="you@example.com">
-            </div>
+        <x-form id="login-form" action="/login" method="post"
+            :toast="translate['welcome'] | default('Welcome')"
+            :toast-error="translate['error'] | default('Error')"
+            redirect="/dashboard" :message="true">
+            <x-input type="email" id="email" name="email"
+                :label="translate['email'] | default('Email Address')"
+                placeholder="you@example.com" required />
+
             <div>
                 <div class="flex items-center justify-between mb-1.5">
                     <label for="password"
-                        class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">{{
-                        translate['password'] | default('Password') }}</label>
+                        class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">{{ translate['password'] | default('Password') }}</label>
                     <a href="/forgot-password" class="text-xs text-lila-700 dark:text-lila-300 hover:underline">
                         {{ translate['forgot your password'] | default('Forgot password?') }}
                     </a>
                 </div>
-                <input type="password" id="password" name="password"
-                    class="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300 text-sm"
-                    required placeholder="••••••••">
+                <x-input type="password" id="password" name="password" placeholder="••••••••" required password-toggle />
             </div>
 
-            <button type="submit" class="btn btn-primary w-full py-2.5 text-sm shadow-md mt-2" data-loading-text="{{ translate['loading'] | default('Signing in...') }}">
+            <x-button type="submit" variant="primary" class="w-full py-2.5 text-sm shadow-md mt-2"
+                :loading-text="translate['loading'] | default('Signing in...')">
                 {{ translate['sign_in'] | default(translate['login'] | default('Sign In')) }}
-            </button>
+            </x-button>
 
             <div class="text-center pt-3 border-t border-slate-100 dark:border-slate-800 mt-4">
                 <p class="text-xs text-slate-500">
@@ -59,6 +54,6 @@
                         {{ translate['create account'] | default('Create account') }}</a>
                 </p>
             </div>
-        </form>
-    </div>
+        </x-form>
+    </x-card>
 </main>

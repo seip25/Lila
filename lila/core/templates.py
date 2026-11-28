@@ -30,6 +30,8 @@ from lila.core.csrf import CSRF, CSRF_COOKIE_NAME, CSRF_MAX_AGE
 from lila.core.logger import Logger
 from lila.core.oauth import OAuth
 from lila.core.csp import nonce_attr, nonce_value
+from lila.core.components import LilaComponentExtension, render_component, component
+from lila.core.flash import get_flashes
 
 
 def _get_template_loaders() -> ChoiceLoader:
@@ -59,7 +61,9 @@ _PAGE_BLOCK_RE = re.compile(
     r"{%-?\s*block\s+(head|scripts|title|styles)\s*-?%}.*?{%-?\s*endblock(?:\s+\1)?\s*-?%}",
     re.DOTALL,
 )
-_FULL_TEMPLATE_RE = re.compile(r"{%-?\s*extends\s|<html[\s>]|<!doctype", re.IGNORECASE)
+_FULL_TEMPLATE_RE = re.compile(r"{%-?\s*extends\s", re.IGNORECASE)
+_DOC_START_RE = re.compile(r"^\s*(?:<html[\s>]|<!doctype\b)", re.IGNORECASE)
+_JINJA_COMMENT_RE = re.compile(r"\{#.*?#\}", re.DOTALL)
 
 
 def _wrap_page_source(source: str) -> str:
@@ -67,7 +71,8 @@ def _wrap_page_source(source: str) -> str:
 
     The result is compiled once and cached by Jinja (auto-reloaded in debug).
     """
-    if _FULL_TEMPLATE_RE.search(source):
+    stripped = _JINJA_COMMENT_RE.sub("", source)
+    if _FULL_TEMPLATE_RE.search(stripped) or _DOC_START_RE.match(stripped):
         return source
     extra_blocks: List[str] = []
 
@@ -121,7 +126,16 @@ def _bytecode_cache():
                 except OSError:
                     pass
 
-        return _LazyDirCache(get_data_path("app", "cache", "jinja"))
+            def clear(self):
+                if os.path.isdir(self.directory):
+                    super().clear()
+
+        try:
+            from lila import __version__ as _lila_ver
+        except Exception:
+            _lila_ver = "0"
+        safe_ver = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(_lila_ver))
+        return _LazyDirCache(get_data_path("app", "cache", "jinja"), pattern=f"__lila_{safe_ver}_%s.cache")
     except Exception:
         return None
 
@@ -129,6 +143,7 @@ def _bytecode_cache():
 jinja_env = Environment(
     bytecode_cache=_bytecode_cache(),
     loader=LilaPageLoader(_get_template_loaders()),
+    extensions=[LilaComponentExtension],
     auto_reload=is_debug(),
     autoescape=True,
     trim_blocks=True,
@@ -233,12 +248,13 @@ def _asset_version(path: str) -> str:
 
 def public(asset_path: str) -> str:
     """Resolves a public static asset URL with manifest mapping and instant cache."""
-    clean = asset_path.lstrip("/\\")
-    if clean in _PUBLIC_CACHE:
-        return _PUBLIC_CACHE[clean]
+    orig_clean = asset_path.lstrip("/\\")
+    if orig_clean in _PUBLIC_CACHE:
+        return _PUBLIC_CACHE[orig_clean]
 
+    clean = orig_clean
     manifest = _load_asset_manifest()
-    mapped = manifest.get(clean)
+    mapped = manifest.get(orig_clean)
     if mapped and os.path.exists(get_base_path("public", mapped)):
         clean = mapped
 
@@ -253,20 +269,21 @@ def public(asset_path: str) -> str:
     if version:
         resolved = f"{resolved}?v={version}"
 
-    _PUBLIC_CACHE[clean] = resolved
+    _PUBLIC_CACHE[orig_clean] = resolved
     return resolved
 
 
-def asset(asset_path: str) -> str:
+def asset(asset_path: str, nonce: str = "") -> Markup:
     """Returns a <link> or <script> tag for an asset."""
     clean = asset_path.lstrip("/\\")
-    url = public(clean)
+    url = html.escape(public(clean), quote=True)
     lower = clean.lower()
     if lower.endswith(".css"):
-        return f'<link rel="stylesheet" href="{url}" />'
+        return Markup(f'<link rel="stylesheet" href="{url}" />')
     if lower.endswith(".js"):
-        return f'<script src="{url}"></script>'
-    return url
+        nonce_part = f' nonce="{html.escape(nonce, quote=True)}"' if nonce else ""
+        return Markup(f'<script src="{url}"{nonce_part}></script>')
+    return Markup(url)
 
 
 DEFAULT_LAYOUT: str = "lila/base.jinja"
@@ -567,6 +584,8 @@ jinja_env.globals["oauth_buttons"] = _oauth_buttons_ctx
 jinja_env.globals["lang"] = lambda: str(ENV_CONFIG.get("LANG_DEFAULT", "en"))
 jinja_env.globals["translate"] = Translate.get_dict()
 jinja_env.globals["t"] = _t_ctx
+jinja_env.globals["_lila_component"] = render_component
+jinja_env.globals["component"] = component
 
 
 def _inspect_app_routes(app_obj: Any) -> Dict[str, bool]:
@@ -862,7 +881,8 @@ def render(
     ctx = get_base_context(request, csrf=csrf, lang_default=lang_default, files_translate=files_translate)
     for key in ("title", "description", "keywords", "author"):
         ctx[f"__base_{key}"] = ctx.get(key)
-    use_layout = layout is not False
+    is_partial = request.headers.get("x-lila-partial") == "1"
+    use_layout = layout is not False and not (is_partial and layout is None)
     if isinstance(layout, str) and layout:
         ctx["layout"] = layout
     if context:
@@ -912,6 +932,8 @@ def render(
     ctx["csrf_input"] = Markup(
         f'<input type="hidden" name="_csrf" id="csrf" value="{html.escape(csrf_token)}" />'
     )
+    flashes = get_flashes(request, consume=True)
+    ctx["flashes"] = flashes
 
     try:
         tmpl = None
@@ -928,8 +950,9 @@ def render(
             raise last_error or RuntimeError(f"Template not found: {target_template}")
 
         body = tmpl.render(ctx)
+        if is_partial and not use_layout and flashes:
+            body = f'<div data-lila-flashes="{html.escape(json.dumps(flashes), quote=True)}" hidden></div>' + body
         debug_enabled = bool(getattr(getattr(request, "app", None), "_is_debug", is_debug()))
-        is_partial = request.headers.get("x-lila-partial") == "1"
         if debug_enabled and not is_partial and 'name="lila-debug"' not in body:
             marker = '<meta name="lila-debug" content="1">'
             if "</head>" in body:

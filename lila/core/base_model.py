@@ -65,13 +65,19 @@ async def run_deduplicated(cache_key: Optional[str], fetch_coro: Callable[[], An
 
     task = asyncio.get_running_loop().create_task(_runner())
     _PENDING_QUERIES[cache_key] = task
-    # Consume exceptions if every waiter goes away, to avoid noisy warnings.
-    task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
-    try:
-        return _detached(await asyncio.shield(task))
-    finally:
-        if _PENDING_QUERIES.get(cache_key) is task:
+
+    def _cleanup_pending(t: asyncio.Task) -> None:
+        if _PENDING_QUERIES.get(cache_key) is t:
             _PENDING_QUERIES.pop(cache_key, None)
+        if not t.cancelled():
+            t.exception()
+
+    task.add_done_callback(_cleanup_pending)
+    return _detached(await asyncio.shield(task))
+
+
+def _escape_like(value: Any) -> str:
+    return str(value).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class BaseModel(Base):
@@ -153,9 +159,9 @@ class BaseModel(Base):
         "not_in": lambda c, v: c.not_in(list(v)),
         "like": lambda c, v: c.like(v),
         "ilike": lambda c, v: c.ilike(v),
-        "contains": lambda c, v: c.ilike(f"%{v}%"),
-        "startswith": lambda c, v: c.ilike(f"{v}%"),
-        "endswith": lambda c, v: c.ilike(f"%{v}"),
+        "contains": lambda c, v: c.ilike(f"%{_escape_like(v)}%", escape="\\"),
+        "startswith": lambda c, v: c.ilike(f"{_escape_like(v)}%", escape="\\"),
+        "endswith": lambda c, v: c.ilike(f"%{_escape_like(v)}", escape="\\"),
         "isnull": lambda c, v: c.is_(None) if v else c.is_not(None),
     }
 
@@ -514,7 +520,7 @@ class BaseModel(Base):
             )
         with conn.transaction_sync() as session:
             query = session.query(cls)
-            if cls._delete_logic and hasattr(cls, cls._active_field) and not cls._has_active_filter(filters):
+            if cls._delete_logic and hasattr(cls, cls._active_field):
                 query = query.filter(getattr(cls, cls._active_field) == 1)
             for clause in cls._filter_clauses(filters):
                 query = query.filter(clause)
@@ -532,7 +538,7 @@ class BaseModel(Base):
         with conn.transaction_sync() as session:
             pk_col = getattr(cls, cls._primary_key)
             query = session.query(cls).filter(pk_col == id_val)
-            if cls._delete_logic and hasattr(cls, cls._active_field) and not cls._has_active_filter(filters):
+            if cls._delete_logic and hasattr(cls, cls._active_field):
                 query = query.filter(getattr(cls, cls._active_field) == 1)
             row = query.first()
             return row.to_dict() if row else None

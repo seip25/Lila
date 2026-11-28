@@ -1,0 +1,38 @@
+{% set _name = name | default("") %}
+{% set _id = attrs.get("id") or ("f-" ~ _name if _name else "") %}
+{% set _label = label if label is defined else "" %}
+{% set _val = value if value is defined else none %}
+{% set _has_error = error is defined and error %}
+<div class="{{ wrapper_class | default('') }}">
+  {% if _label %}
+  <label{% if _id %} for="{{ _id }}"{% endif %} class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">{{ _label }}</label>
+  {% endif %}
+  <select{% if _name %} name="{{ _name }}"{% endif %}{% if _id and not attrs.get("id") %} id="{{ _id }}"{% endif %}{% if required is defined and required %} required{% endif %}{% if disabled is defined and disabled %} disabled{% endif %}{% if _has_error %} aria-invalid="true"{% endif %}{{ attrs.merge("input-lila w-full") }}>
+    {% if placeholder is defined and placeholder %}
+    <option value="">{{ placeholder }}</option>
+    {% endif %}
+    {% if options is defined and options %}
+      {% if options is mapping %}
+        {% for k, text in options.items() %}
+        <option value="{{ k }}"{% if _val is not none and (k | string) == (_val | string) %} selected{% endif %}>{{ text }}</option>
+        {% endfor %}
+      {% else %}
+        {% for opt in options %}
+          {% if opt is iterable and opt is not string %}
+            <option value="{{ opt[0] }}"{% if _val is not none and (opt[0] | string) == (_val | string) %} selected{% endif %}>{{ opt[1] }}</option>
+          {% else %}
+            <option value="{{ opt }}"{% if _val is not none and (opt | string) == (_val | string) %} selected{% endif %}>{{ opt }}</option>
+          {% endif %}
+        {% endfor %}
+      {% endif %}
+    {% else %}
+      {{ slot }}
+    {% endif %}
+  </select>
+  {% if help is defined and help %}
+  <p class="mt-1 text-xs text-slate-400">{{ help }}</p>
+  {% endif %}
+  {% if _name %}
+  <p class="mt-1 text-xs font-medium text-red-600 dark:text-red-400" data-error-for="{{ _name }}"{% if not _has_error %} hidden{% endif %}>{{ error if _has_error else "" }}</p>
+  {% endif %}
+</div>

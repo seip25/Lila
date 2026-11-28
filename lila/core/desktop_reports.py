@@ -499,32 +499,35 @@ def create_reports_router(config: Any = True) -> Router:
         if not os.path.isfile(resolved_db):
             return {"items": [], "total": 0, "limit": safe_limit, "offset": safe_offset}
 
-        conn = _connect_db(resolved_db)
-        try:
-            total = conn.execute(f"SELECT COUNT(*) FROM desktop_reports {where}", params).fetchone()[0]
-            rows = conn.execute(
-                f"""
-                SELECT id, kind, app_name, app_version, lila_version, platform, os_version,
-                       install_id, period_key, content_hash, log_date, log_type, user_note,
-                       payload, created_at
-                FROM desktop_reports
-                {where}
-                ORDER BY id DESC
-                LIMIT ? OFFSET ?
-                """,
-                [*params, safe_limit, safe_offset],
-            ).fetchall()
-            items = []
-            for row in rows:
-                item = dict(row)
-                try:
-                    item["payload"] = json.loads(item["payload"])
-                except Exception:
-                    pass
-                items.append(item)
-            return {"items": items, "total": int(total), "limit": safe_limit, "offset": safe_offset}
-        finally:
-            conn.close()
+        def _query_reports():
+            conn = _connect_db(resolved_db)
+            try:
+                total = conn.execute(f"SELECT COUNT(*) FROM desktop_reports {where}", params).fetchone()[0]
+                rows = conn.execute(
+                    f"""
+                    SELECT id, kind, app_name, app_version, lila_version, platform, os_version,
+                           install_id, period_key, content_hash, log_date, log_type, user_note,
+                           payload, created_at
+                    FROM desktop_reports
+                    {where}
+                    ORDER BY id DESC
+                    LIMIT ? OFFSET ?
+                    """,
+                    [*params, safe_limit, safe_offset],
+                ).fetchall()
+                items = []
+                for row in rows:
+                    item = dict(row)
+                    try:
+                        item["payload"] = json.loads(item["payload"])
+                    except Exception:
+                        pass
+                    items.append(item)
+                return {"items": items, "total": int(total), "limit": safe_limit, "offset": safe_offset}
+            finally:
+                conn.close()
+
+        return await asyncio.to_thread(_query_reports)
 
     @router.get("/reports/stats", desktop=False)
     async def report_stats(request: Request):
@@ -535,36 +538,39 @@ def create_reports_router(config: Any = True) -> Router:
         if not os.path.isfile(resolved_db):
             return {"total": 0, "by_kind": {}, "by_version": {}, "by_platform": {}, "by_period": {}}
 
-        conn = _connect_db(resolved_db)
-        try:
-            total = conn.execute("SELECT COUNT(*) FROM desktop_reports").fetchone()[0]
-            by_kind = {
-                r[0]: r[1]
-                for r in conn.execute("SELECT kind, COUNT(*) FROM desktop_reports GROUP BY kind").fetchall()
-            }
-            by_version = {
-                r[0]: r[1]
-                for r in conn.execute("SELECT app_version, COUNT(*) FROM desktop_reports GROUP BY app_version").fetchall()
-            }
-            by_platform = {
-                r[0]: r[1]
-                for r in conn.execute("SELECT platform, COUNT(*) FROM desktop_reports GROUP BY platform").fetchall()
-            }
-            by_period = {
-                r[0]: r[1]
-                for r in conn.execute(
-                    "SELECT period_key, COUNT(*) FROM desktop_reports GROUP BY period_key ORDER BY period_key DESC LIMIT 30"
-                ).fetchall()
-            }
-            return {
-                "total": int(total),
-                "by_kind": by_kind,
-                "by_version": by_version,
-                "by_platform": by_platform,
-                "by_period": by_period,
-            }
-        finally:
-            conn.close()
+        def _query_stats():
+            conn = _connect_db(resolved_db)
+            try:
+                total = conn.execute("SELECT COUNT(*) FROM desktop_reports").fetchone()[0]
+                by_kind = {
+                    r[0]: r[1]
+                    for r in conn.execute("SELECT kind, COUNT(*) FROM desktop_reports GROUP BY kind").fetchall()
+                }
+                by_version = {
+                    r[0]: r[1]
+                    for r in conn.execute("SELECT app_version, COUNT(*) FROM desktop_reports GROUP BY app_version").fetchall()
+                }
+                by_platform = {
+                    r[0]: r[1]
+                    for r in conn.execute("SELECT platform, COUNT(*) FROM desktop_reports GROUP BY platform").fetchall()
+                }
+                by_period = {
+                    r[0]: r[1]
+                    for r in conn.execute(
+                        "SELECT period_key, COUNT(*) FROM desktop_reports GROUP BY period_key ORDER BY period_key DESC LIMIT 30"
+                    ).fetchall()
+                }
+                return {
+                    "total": int(total),
+                    "by_kind": by_kind,
+                    "by_version": by_version,
+                    "by_platform": by_platform,
+                    "by_period": by_period,
+                }
+            finally:
+                conn.close()
+
+        return await asyncio.to_thread(_query_stats)
 
     return router
 

@@ -49,7 +49,7 @@ def find_icon(explicit: Optional[str] = None) -> Optional[str]:
     return fallback if os.path.isfile(fallback) else None
 
 
-def convert_icon(source: Optional[str], platform: str, work_dir: str = os.path.join("build", "lila-icons")) -> Optional[str]:
+def convert_icon(source: Optional[str], platform: str, work_dir: str = os.path.join(".lila", "build", "icons")) -> Optional[str]:
     """Returns an icon PyInstaller/WiX accept on ``platform`` (``win32``/``darwin``/other)."""
     if not source:
         return None
@@ -309,19 +309,22 @@ def find_wix() -> Optional[str]:
 
 
 def build_msi(name: str, version: str, manufacturer: str, icon: Optional[str], identifier: str,
-              onefile: bool, dist: str = "dist") -> Tuple[bool, str]:
-    """Writes ``build/installer/<name>.wxs`` and runs ``wix build``."""
-    exe = os.path.join(dist, f"{name}.exe") if onefile else os.path.join(dist, name, f"{name}.exe")
+              onefile: bool, dist: str = "dist", stage_dir: Optional[str] = None,
+              work_dir: str = os.path.join(".lila", "build", "installer")) -> Tuple[bool, str]:
+    """Writes ``.lila/build/installer/<name>.wxs`` and runs ``wix build``."""
+    src_dir = stage_dir or dist
+    exe = os.path.join(src_dir, f"{name}.exe") if onefile else os.path.join(src_dir, name, f"{name}.exe")
     if not os.path.isfile(exe):
         return False, f"{exe} not found (the PyInstaller build must run on Windows)."
-    ico = convert_icon(icon, "win32") if icon else None
+    ico = convert_icon(icon, "win32", work_dir=os.path.join(work_dir, "icons")) if icon else None
     if ico and not ico.lower().endswith(".ico"):
         ico = None  # WiX/Windows need a real .ico
-    os.makedirs(os.path.join("build", "installer"), exist_ok=True)
-    wxs = os.path.join("build", "installer", f"{name}.wxs")
+    os.makedirs(work_dir, exist_ok=True)
+    os.makedirs(dist, exist_ok=True)
+    wxs = os.path.join(work_dir, f"{name}.wxs")
     with open(wxs, "w", encoding="utf-8") as fh:
         fh.write(wix_source(name, exe, version, manufacturer, ico, identifier,
-                            onedir=None if onefile else os.path.join(dist, name)))
+                            onedir=None if onefile else os.path.join(src_dir, name)))
     wix = find_wix()
     if not wix:
         return False, (
@@ -350,15 +353,17 @@ def dmg_command(staging: str, output: str, volume: str) -> List[str]:
     return ["hdiutil", "create", "-volname", volume, "-srcfolder", staging, "-ov", "-format", "UDZO", output]
 
 
-def build_dmg(name: str, dist: str = "dist") -> Tuple[bool, str]:
-    """Packs ``dist/<name>.app`` into ``dist/<name>.dmg`` (macOS only)."""
+def build_dmg(name: str, dist: str = "dist", stage_dir: Optional[str] = None) -> Tuple[bool, str]:
+    """Packs ``<stage|dist>/<name>.app`` into ``dist/<name>.dmg`` (macOS only)."""
     if sys.platform != "darwin":
         return False, ".dmg images can only be created on macOS (hdiutil)."
-    app_bundle = os.path.join(dist, f"{name}.app")
+    src_dir = stage_dir or dist
+    app_bundle = os.path.join(src_dir, f"{name}.app")
     if not os.path.isdir(app_bundle):
         return False, f"{app_bundle} not found: build with --windowed on macOS."
     if not shutil.which("hdiutil"):
         return False, "hdiutil not found."
+    os.makedirs(dist, exist_ok=True)
     output = os.path.join(dist, f"{name}.dmg")
     staging = tempfile.mkdtemp(prefix="lila-dmg-")
     try:

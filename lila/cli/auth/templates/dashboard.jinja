@@ -9,8 +9,8 @@
                     class="text-2xl font-black bg-gradient-to-r from-lila-800 via-lila-700 to-lila-500 dark:from-[#e5c2ff] dark:via-lila-300 dark:to-indigo-400 bg-clip-text text-transparent">Lila</a>
             </h3>
             <div class="flex items-center gap-2">
-                <span
-                    class="text-sm font-semibold px-3 py-1 bg-lila-100/80 dark:bg-lila-300/15 text-lila-700 dark:text-lila-300 rounded-full">{{ user.name }}</span>
+                <x-badge color="lila">{{ user.name }}</x-badge>
+                <x-theme-toggle />
             </div>
         </div>
     </header>
@@ -19,7 +19,7 @@
     <div class="max-w-7xl w-full mx-auto px-4 py-8 flex-1 grid grid-cols-1 md:grid-cols-4 gap-8">
         <!-- Sidebar Menu -->
         <aside class="md:col-span-1 flex flex-col gap-2">
-            <div class="card p-4 space-y-1">
+            <x-card class="p-4 space-y-1">
                 <h4 class="text-xs font-black uppercase text-slate-400 px-3 mb-2 tracking-wider">{{ translate['menu'] | default('Menu') }}</h4>
 
                 <a href="/dashboard"
@@ -45,19 +45,20 @@
 
                 <hr class="border-slate-200 dark:border-slate-800 my-2" />
 
-                <a href="/logout" data-no-router class="flex btn-secondary transition-all text-xs justify-center">
+                <x-button href="/logout" variant="secondary" size="sm" no-router class="w-full justify-center">
                     {{ translate['logout'] | default('Log Out') }}
-                </a>
-            </div>
+                </x-button>
+            </x-card>
         </aside>
 
         <!-- Main Content -->
         <main class="md:col-span-3 flex flex-col gap-6">
-            <article class="card p-8">
-                <h3 class="text-3xl font-black text-slate-800 dark:text-slate-100 tracking-tight mb-4">
+            <x-card class="p-8">
+                <h3 class="text-3xl font-black text-slate-800 dark:text-slate-100 tracking-tight mb-2">
                     {{ translate['welcome'] | default('Welcome') }}, {{ user.name }}!
                 </h3>
-            </article>
+                <p class="text-sm text-slate-500 dark:text-slate-400">{{ user.email }}</p>
+            </x-card>
         </main>
     </div>
 </div>

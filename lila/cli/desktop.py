@@ -23,10 +23,12 @@ def acquire_single_instance_lock(app_name: str) -> Optional[Any]:
     if sys.platform == "win32":
         try:
             import ctypes
-            from ctypes import wintypes
-            mutex = ctypes.windll.kernel32.CreateMutexW(None, True, f"Local\\LilaDesktop_{clean_name}")
-            last_err = ctypes.windll.kernel32.GetLastError()
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            mutex = kernel32.CreateMutexW(None, True, f"Local\\LilaDesktop_{clean_name}")
+            last_err = ctypes.get_last_error()
             if last_err == 183:  # ERROR_ALREADY_EXISTS
+                if mutex:
+                    kernel32.CloseHandle(mutex)
                 return None
             return mutex
         except Exception:
@@ -140,7 +142,7 @@ def launch_native_browser(url: str, width: int = 1200, height: int = 800) -> Opt
     if not executable:
         return None
 
-    user_data_dir = os.path.join(tempfile.gettempdir(), f"lila_desktop_{int(time.time())}")
+    user_data_dir = tempfile.mkdtemp(prefix="lila_desktop_")
     cmd = [
         executable,
         f"--app={url}",
@@ -149,7 +151,9 @@ def launch_native_browser(url: str, width: int = 1200, height: int = 800) -> Opt
         "--no-first-run",
         "--no-default-browser-check"
     ]
-    return subprocess.Popen(cmd)
+    proc = subprocess.Popen(cmd)
+    proc._lila_user_data_dir = user_data_dir  # type: ignore[attr-defined]
+    return proc
 
 
 def _load_project_routes(patterns: List[str]):
@@ -401,18 +405,34 @@ def dev(
 
     try:
         if has_webview:
+            from lila.core.desktop_bridge import load_window_geometry, save_window_geometry
+
             typer.secho("🖥️ Launching with pywebview native window (window.pywebview.api enabled)...", fg=typer.colors.GREEN)
+            geom = load_window_geometry() or {}
             win = webview.create_window(
                 title=window_title,
                 url=url,
-                width=width,
-                height=height,
+                width=geom.get("width", width),
+                height=geom.get("height", height),
+                x=geom.get("x"),
+                y=geom.get("y"),
                 resizable=resizable,
                 fullscreen=fullscreen,
                 js_api=bridge,
                 text_select=True,
                 zoomable=True,
             )
+
+            def _save_geom():
+                try:
+                    save_window_geometry(win.width, win.height, getattr(win, "x", None), getattr(win, "y", None))
+                except Exception:
+                    pass
+
+            try:
+                win.events.closing += _save_geom
+            except Exception:
+                pass
             menu_cfg = DesktopMenuConfig.from_env(app_name=window_title, enabled=menu_enabled)
             menu_items = build_desktop_menu(lambda: win, menu_cfg) if menu_cfg.enabled else []
             webview.start(debug=debug, menu=menu_items)
@@ -425,6 +445,14 @@ def dev(
                     proc.wait()
                 except KeyboardInterrupt:
                     proc.terminate()
+                    try:
+                        proc.wait(timeout=3)
+                    except Exception:
+                        pass
+                finally:
+                    tmp_dir = getattr(proc, "_lila_user_data_dir", None)
+                    if tmp_dir:
+                        shutil.rmtree(tmp_dir, ignore_errors=True)
             else:
                 typer.secho("⚠️ No suitable browser or pywebview found. Opening default web browser.", fg=typer.colors.YELLOW)
                 import webbrowser
@@ -454,7 +482,8 @@ def dev(
 @app.command("build")
 def build(
     name: Optional[str] = typer.Option(None, "--name", "-n", help="Executable name"),
-    onefile: bool = typer.Option(True, "--onefile/--onedir", help="Package into a single executable"),
+    onefile: Optional[bool] = typer.Option(None, "--onefile/--onedir", help="Package into a single executable (default: --onedir with --installer, else --onefile)"),
+    clean: bool = typer.Option(False, "--clean/--no-clean", help="Force a clean PyInstaller cache rebuild"),
     icon: Optional[str] = typer.Option(None, "--icon", "-i", help="App icon (.ico/.icns/.png). Default: public/icon.*, public/favicon.ico or the Lila logo"),
     windowed: bool = typer.Option(True, "--windowed/--console", help="Hide console window on execution"),
     exclude: Optional[List[str]] = typer.Option(None, "--exclude", "-x", help="Route pattern(s) left out of the build: /payments*, /upload*, name:checkout"),
@@ -522,6 +551,7 @@ def build(
         raise typer.Exit(code=1)
     if installer == "dmg" and not windowed:
         windowed = True  # hdiutil packs the .app bundle, which needs --windowed
+    use_onefile = (installer == "none") if onefile is None else bool(onefile)
     app_version = version or str(ENV_CONFIG.get("VERSION_PROJECT", "1.0.0") or "1.0.0")
     update_url = update_url or str(ENV_CONFIG.get("DESKTOP_UPDATE_URL", "") or "") or None
     if update_url and not update_url.startswith("https://"):
@@ -564,10 +594,12 @@ def build(
     resolved_lan_deny = str(ENV_CONFIG.get("DESKTOP_LAN_DENY", "") or "")
     app_desc = str(ENV_CONFIG.get("DESCRIPTION_PROJECT", "") or "")
     app_lang = str(ENV_CONFIG.get("LANG_DEFAULT", "en") or "en")
-    icon_path = installers.convert_icon(installers.find_icon(icon), sys.platform)
+    db_name = str(ENV_CONFIG.get("DB_NAME") or ENV_CONFIG.get("DB_DATABASE") or "")
+    build_root = os.path.join(".lila", "build")
+    icon_path = installers.convert_icon(installers.find_icon(icon), sys.platform, work_dir=os.path.join(build_root, "icons"))
     if icon and not icon_path:
         typer.secho(f"⚠️ Icon {icon} not found; using the default.", fg=typer.colors.YELLOW)
-        icon_path = installers.convert_icon(installers.find_icon(None), sys.platform)
+        icon_path = installers.convert_icon(installers.find_icon(None), sys.platform, work_dir=os.path.join(build_root, "icons"))
 
     from lila.cli.react import is_react_project, run_build
 
@@ -624,8 +656,11 @@ def acquire_lock(app_name):
     if sys.platform == "win32":
         try:
             import ctypes
-            mutex = ctypes.windll.kernel32.CreateMutexW(None, True, f"Local\\\\Lila_{{clean}}")
-            if ctypes.windll.kernel32.GetLastError() == 183:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            mutex = kernel32.CreateMutexW(None, True, f"Local\\\\LilaDesktop_{{clean}}")
+            if ctypes.get_last_error() == 183:
+                if mutex:
+                    kernel32.CloseHandle(mutex)
                 return None
             return mutex
         except Exception:
@@ -640,7 +675,8 @@ def acquire_lock(app_name):
         except Exception:
             return None
 
-if acquire_lock({app_name!r}) is None:
+_instance_lock = acquire_lock({app_name!r})
+if _instance_lock is None:
     sys.exit(0)
 
 from lila.core.desktop_bridge import DesktopBridge
@@ -655,6 +691,8 @@ os.environ.setdefault("TITLE_PROJECT", {app_name!r})
 os.environ.setdefault("DESCRIPTION_PROJECT", {app_desc!r})
 os.environ.setdefault("AUTHOR_DEFAULT", {app_publisher!r})
 os.environ.setdefault("LANG_DEFAULT", {app_lang!r})
+if {db_name!r}:
+    os.environ.setdefault("DB_NAME", {db_name!r})
 os.environ["DESKTOP_MENU"] = {("True" if menu_enabled else "False")!r}
 os.environ["DESKTOP_MENU_LANG"] = {menu_lang!r}
 os.environ["DESKTOP_PREFERENCES_URL"] = {prefs_url!r}
@@ -753,21 +791,34 @@ if server_ready:
 
 try:
     import webview
+    from lila.core.desktop_bridge import load_window_geometry, save_window_geometry
     from lila.core.desktop_menu import DesktopMenuConfig, build_desktop_menu
 
     if err_html is not None:
         webview.create_window({app_name!r}, html=err_html, width={int(width)}, height={int(height)})
         webview.start()
     else:
+        geom = load_window_geometry() or {{}}
         win = webview.create_window(
             {app_name!r},
             url,
-            width={int(width)},
-            height={int(height)},
+            width=geom.get("width", {int(width)}),
+            height=geom.get("height", {int(height)}),
+            x=geom.get("x"),
+            y=geom.get("y"),
             js_api=DesktopBridge(),
             text_select=True,
             zoomable=True,
         )
+        def _save_geom():
+            try:
+                save_window_geometry(win.width, win.height, getattr(win, "x", None), getattr(win, "y", None))
+            except Exception:
+                pass
+        try:
+            win.events.closing += _save_geom
+        except Exception:
+            pass
         menu_cfg = DesktopMenuConfig.from_env(app_name={app_name!r}, enabled={bool(menu_enabled)!r})
         menu_items = build_desktop_menu(lambda: win, menu_cfg) if menu_cfg.enabled else []
         webview.start(menu=menu_items)
@@ -795,7 +846,14 @@ finally:
         server_holder[0].should_exit = True
 '''
 
-    bootstrap_file = "_desktop_entry.py"
+    work_dir = os.path.join(build_root, "work")
+    spec_dir = os.path.join(build_root, "spec")
+    stage_dir = os.path.join(build_root, "stage")
+    pyinstaller_dist = stage_dir if installer != "none" else "dist"
+    for folder in (build_root, work_dir, spec_dir, pyinstaller_dist):
+        os.makedirs(folder, exist_ok=True)
+
+    bootstrap_file = os.path.join(build_root, "_desktop_entry.py")
     with open(bootstrap_file, "w", encoding="utf-8") as f:
         f.write(bootstrap_code)
 
@@ -806,18 +864,22 @@ finally:
     pyinstaller_cmd = [
         sys.executable, "-m", "PyInstaller",
         "--name", app_name,
-        "--clean",
         "--noconfirm",
+        "--workpath", work_dir,
+        "--specpath", spec_dir,
+        "--distpath", pyinstaller_dist,
         "--hidden-import", "main",
         "--hidden-import", "aiosqlite",
         "--collect-all", "lila",
         "--collect-submodules", "app",
-        "--collect-submodules", "lila",
-        "--collect-data", "lila",
         "--collect-submodules", "uvicorn",
         "--paths", ".",
         "--paths", lila_root,
     ]
+    for mod_excl in ("tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6", "pytest", "ruff", "mypy", "pip", "setuptools"):
+        pyinstaller_cmd.extend(["--exclude-module", mod_excl])
+    if clean:
+        pyinstaller_cmd.append("--clean")
 
     try:
         import webview
@@ -825,7 +887,7 @@ finally:
     except ImportError:
         pass
 
-    if onefile:
+    if use_onefile:
         pyinstaller_cmd.append("--onefile")
     else:
         pyinstaller_cmd.append("--onedir")
@@ -842,7 +904,13 @@ finally:
     if os.path.isdir("public"):
         pyinstaller_cmd.extend(["--add-data", f"public{sep}public"])
     if os.path.isdir("resources"):
-        pyinstaller_cmd.extend(["--add-data", f"resources{sep}resources"])
+        if os.path.isdir(os.path.join("resources", "react")) and os.path.isdir(os.path.join("public", "build")):
+            res_stage = os.path.join(build_root, "resources_stage")
+            shutil.rmtree(res_stage, ignore_errors=True)
+            shutil.copytree("resources", res_stage, ignore=shutil.ignore_patterns("react", "__pycache__"))
+            pyinstaller_cmd.extend(["--add-data", f"{res_stage}{sep}resources"])
+        else:
+            pyinstaller_cmd.extend(["--add-data", f"resources{sep}resources"])
     if resolved_help_file and os.path.isfile(resolved_help_file):
         norm_help = os.path.normpath(resolved_help_file)
         res_root = os.path.normpath("resources") + os.sep
@@ -865,7 +933,14 @@ finally:
             os.remove(bootstrap_file)
 
     if result is not None and result.returncode == 0:
-        typer.secho(f"✅ Desktop application built successfully! Output in dist/{app_name}", fg=typer.colors.GREEN)
+        if installer == "none":
+            if sys.platform == "win32" and use_onefile:
+                out_path = f"dist/{app_name}.exe"
+            elif sys.platform == "darwin":
+                out_path = f"dist/{app_name}.app"
+            else:
+                out_path = f"dist/{app_name}"
+            typer.secho(f"✅ Desktop application built successfully! Output in {out_path}", fg=typer.colors.GREEN)
     else:
         typer.secho("❌ PyInstaller build failed.", fg=typer.colors.RED)
         raise typer.Exit(code=result.returncode if result else 1)
@@ -879,18 +954,21 @@ finally:
             raise typer.Exit(code=1)
 
     # 1. Sign the app itself (before it goes into an installer).
-    if sys.platform == "darwin" and sign_identity and os.path.isdir(os.path.join("dist", f"{app_name}.app")):
-        _sign([installers.macos_sign_command(os.path.join("dist", f"{app_name}.app"), sign_identity)], f"{app_name}.app")
+    if sys.platform == "darwin" and sign_identity and os.path.isdir(os.path.join(pyinstaller_dist, f"{app_name}.app")):
+        _sign([installers.macos_sign_command(os.path.join(pyinstaller_dist, f"{app_name}.app"), sign_identity)], f"{app_name}.app")
     if sys.platform == "win32" and (sign_cert or sign_thumbprint):
-        exe = os.path.join("dist", f"{app_name}.exe") if onefile else os.path.join("dist", app_name, f"{app_name}.exe")
+        exe = os.path.join(pyinstaller_dist, f"{app_name}.exe") if use_onefile else os.path.join(pyinstaller_dist, app_name, f"{app_name}.exe")
         tool = installers.find_signtool() or "signtool"
         _sign([installers.windows_sign_command(exe, sign_cert, sign_thumbprint, signtool=tool)], os.path.basename(exe))
 
     # 2. Installer, then sign (and notarize) it.
     if installer == "dmg":
-        ok, detail = installers.build_dmg(app_name)
+        ok, detail = installers.build_dmg(app_name, stage_dir=pyinstaller_dist)
     elif installer == "msi":
-        ok, detail = installers.build_msi(app_name, app_version, app_publisher, icon_path, app_id, onefile)
+        ok, detail = installers.build_msi(
+            app_name, app_version, app_publisher, icon_path, app_id, use_onefile,
+            stage_dir=pyinstaller_dist, work_dir=os.path.join(build_root, "installer"),
+        )
     else:
         if sys.platform in ("darwin", "win32") and not (sign_identity or sign_cert or sign_thumbprint):
             typer.secho("ℹ️ Unsigned build: Gatekeeper/SmartScreen will warn users (see --sign-identity / --sign-cert).", fg=typer.colors.YELLOW)

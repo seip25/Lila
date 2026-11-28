@@ -24,13 +24,14 @@ import hmac
 import html as _html
 import json
 import os
+import posixpath
 import secrets
 import socket
 import threading
 import time
 from http.cookies import SimpleCookie
 from typing import Any, Dict, List, Optional, Sequence
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
@@ -310,7 +311,10 @@ class DesktopLanGateway:
 
         self._thread = threading.Thread(target=_runner, daemon=True, name="lila-desktop-lan")
         self._thread.start()
-        self._ready_event.wait(timeout=5.0)
+        ready = self._ready_event.wait(timeout=5.0)
+        if not ready:
+            self.stop()
+            return self.status()
         if self._start_error is not None:
             self.stop()
             raise self._start_error
@@ -338,14 +342,24 @@ class DesktopLanGateway:
         if os.environ.get("LILA_LAN_PROXY_SECRET") == self.proxy_secret:
             os.environ.pop("LILA_LAN_PROXY_SECRET", None)
 
+    def _prune_sessions_locked(self, now: Optional[float] = None) -> None:
+        cutoff = (now if now is not None else time.time()) - LAN_SESSION_MAX_AGE
+        expired = [k for k, v in self._sessions.items() if float(v.get("created_at", 0.0)) < cutoff]
+        for k in expired:
+            self._sessions.pop(k, None)
+
     def _path_allowed(self, path: str) -> bool:
+        decoded = unquote(str(path or "/")).replace("\\", "/")
+        normalized = posixpath.normpath(decoded)
+        if not normalized.startswith("/"):
+            normalized = "/" + normalized
         for prefix in _STATIC_ALWAYS_ALLOW:
-            if path == prefix or path.startswith(prefix + "/"):
+            if normalized == prefix or normalized.startswith(prefix + "/"):
                 return True
-        if self.deny and any(_match_pattern(p, path) for p in self.deny):
+        if self.deny and any(_match_pattern(p, normalized) for p in self.deny):
             return False
         if self.allow:
-            return any(_match_pattern(p, path) for p in self.allow)
+            return any(_match_pattern(p, normalized) for p in self.allow)
         return True
 
     def _verify_cookie(self, headers: List[tuple[str, str]]) -> Optional[str]:
@@ -368,6 +382,7 @@ class DesktopLanGateway:
         except (BadSignature, SignatureExpired):
             return None
         with self._lock:
+            self._prune_sessions_locked()
             if sid in self._sessions:
                 return str(sid)
         return None
@@ -405,9 +420,11 @@ class DesktopLanGateway:
 
     def _issue_lan_session(self, remote_ip: str, user_agent: str) -> str:
         sid = secrets.token_urlsafe(24)
+        now = time.time()
         with self._lock:
+            self._prune_sessions_locked(now)
             self._failures.pop(remote_ip, None)
-            self._sessions[sid] = {"ip": remote_ip, "ua": user_agent[:120], "created_at": time.time()}
+            self._sessions[sid] = {"ip": remote_ip, "ua": user_agent[:120], "created_at": now}
         return self._serializer().dumps(sid)
 
     async def _handle_pair(
@@ -462,7 +479,7 @@ class DesktopLanGateway:
             if content_len > MAX_PAIR_BODY_BYTES:
                 return _http_response(413, "Payload Too Large", b"Payload too large")
             need = max(0, content_len - len(body_tail))
-            extra = await reader.readexactly(need) if need > 0 else b""
+            extra = await asyncio.wait_for(reader.readexactly(need), timeout=10.0) if need > 0 else b""
             raw_body = (body_tail + extra)[:MAX_PAIR_BODY_BYTES].decode("utf-8", errors="replace")
             if "application/json" in ctype:
                 try:
@@ -541,6 +558,11 @@ class DesktopLanGateway:
             remote_ip = _clean_ip(peer[0] if peer else "")
             parts = urlsplit(raw_target)
             path = parts.path or "/"
+            cl_values = [v.strip() for k, v in headers if k.lower() == "content-length"]
+            if len(set(cl_values)) > 1:
+                writer.write(_http_response(400, "Bad Request", b"Conflicting Content-Length headers"))
+                await writer.drain()
+                return
             lower_headers = {k.lower(): v for k, v in headers}
             is_ws = lower_headers.get("upgrade", "").lower() == "websocket"
             wants_json = (
@@ -629,21 +651,35 @@ class DesktopLanGateway:
                 await asyncio.gather(_pipe(reader, up_writer), _pipe(up_reader, writer))
                 return
 
-            # Forward any remaining fixed Content-Length request body before streaming response
-            content_len = 0
-            if "content-length" in lower_headers:
-                try:
-                    content_len = max(0, int(lower_headers["content-length"]))
-                except ValueError:
-                    content_len = 0
-            remaining_body = max(0, content_len - len(body_tail))
-            while remaining_body > 0:
-                chunk = await asyncio.wait_for(reader.read(min(65_536, remaining_body)), timeout=15.0)
-                if not chunk:
-                    break
-                up_writer.write(chunk)
-                await up_writer.drain()
-                remaining_body -= len(chunk)
+            # Forward any remaining request body (chunked or fixed Content-Length) before streaming response
+            transfer_enc = lower_headers.get("transfer-encoding", "").lower()
+            if "chunked" in transfer_enc:
+                tail_has_end = b"\r\n0\r\n\r\n" in body_tail or body_tail.startswith(b"0\r\n\r\n")
+                chunk_buf = body_tail
+                while not tail_has_end:
+                    more = await asyncio.wait_for(reader.read(65_536), timeout=15.0)
+                    if not more:
+                        break
+                    up_writer.write(more)
+                    await up_writer.drain()
+                    chunk_buf = (chunk_buf + more)[-16:]
+                    if b"\r\n0\r\n\r\n" in chunk_buf or chunk_buf.startswith(b"0\r\n\r\n"):
+                        break
+            else:
+                content_len = 0
+                if "content-length" in lower_headers:
+                    try:
+                        content_len = max(0, int(lower_headers["content-length"]))
+                    except ValueError:
+                        content_len = 0
+                remaining_body = max(0, content_len - len(body_tail))
+                while remaining_body > 0:
+                    chunk = await asyncio.wait_for(reader.read(min(65_536, remaining_body)), timeout=15.0)
+                    if not chunk:
+                        break
+                    up_writer.write(chunk)
+                    await up_writer.drain()
+                    remaining_body -= len(chunk)
 
             await _pipe(up_reader, writer)
         except Exception:

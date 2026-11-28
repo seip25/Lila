@@ -9,6 +9,7 @@ one column behind).
 import os
 import re
 import asyncio
+import weakref
 from typing import Optional, Any, Union, Dict, List
 from contextlib import contextmanager, asynccontextmanager
 
@@ -78,7 +79,7 @@ class Database:
         self.SessionLocal = None
         self._connected: bool = False
         self._sync_loop = None
-        self._write_locks: dict = {}
+        self._write_locks: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
     def _resolve_default_config(self) -> None:
         if self._explicit_config:
@@ -334,14 +335,16 @@ class Database:
         """Transaction for writes. On SQLite, writes of this process are queued
         behind an asyncio lock (SQLite has a single writer): no "database is
         locked" retries under bursts, while reads stay concurrent (WAL)."""
+        if not self._connected:
+            self.connect()
         if self.type != "sqlite":
             async with self.transaction() as session:
                 yield session
             return
         loop = asyncio.get_running_loop()
-        lock = self._write_locks.get(id(loop))
+        lock = self._write_locks.get(loop)
         if lock is None:
-            lock = self._write_locks[id(loop)] = asyncio.Lock()
+            lock = self._write_locks[loop] = asyncio.Lock()
         async with lock:
             async with self.transaction() as session:
                 yield session

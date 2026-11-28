@@ -1,0 +1,5 @@
+{% if slides is defined and slides %}
+{{ carousel(slides, id=attrs.get("id") or id | default(none), autoplay=autoplay | default(0), loop=loop if loop is defined else true, arrows=arrows if arrows is defined else true, indicators=indicators if indicators is defined else true, item_class=item_class | default("basis-full")) }}
+{% else %}
+<div data-carousel{% if autoplay is defined and autoplay %} data-carousel-autoplay="{{ autoplay }}"{% endif %}{% if loop is defined and not loop %} data-carousel-loop="false"{% endif %}{{ attrs.merge("") }}>{{ slot }}</div>
+{% endif %}

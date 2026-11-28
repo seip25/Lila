@@ -219,7 +219,8 @@ def get_data_path(*subpaths: str) -> str:
             elif sys.platform == "darwin":
                 base = os.path.expanduser(f"~/Library/Application Support/{clean_title}")
             else:
-                base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser(f"~/.local/share/{clean_title}")
+                xdg = os.environ.get("XDG_DATA_HOME")
+                base = os.path.join(xdg, clean_title) if xdg else os.path.expanduser(f"~/.local/share/{clean_title}")
             try:
                 os.makedirs(base, exist_ok=True)
             except Exception:

@@ -83,7 +83,7 @@ def _open_cookie(cookie_val: str, max_age: Optional[int]) -> Optional[Any]:
         age = _time.time() - signed_at.timestamp()
     except Exception:
         return None
-    if lifetime > 0 and age > lifetime:
+    if lifetime <= 0 or age > lifetime:
         return None
     return payload
 
@@ -326,9 +326,17 @@ class Session:
                 raw_payload = _open_cookie(cookie_val, None)
                 if isinstance(raw_payload, str) and raw_payload.startswith("sid:"):
                     await Cache.delete_async(f"session:{raw_payload[4:]}")
+            if target_cookie == "session":
+                auth_cookie = request.cookies.get("auth")
+                if auth_cookie:
+                    raw_auth = _open_cookie(auth_cookie, None)
+                    if isinstance(raw_auth, str) and raw_auth.startswith("sid:"):
+                        await Cache.delete_async(f"session:{raw_auth[4:]}")
 
         if response is not None and hasattr(response, "delete_cookie"):
             response.delete_cookie(key=target_cookie, path=path, domain=domain)
+            if target_cookie == "session":
+                response.delete_cookie(key="auth", path=path, domain=domain)
         return True
 
     @classmethod

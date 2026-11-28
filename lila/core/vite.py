@@ -32,15 +32,25 @@ DEFAULT_SPA_ENTRY = "resources/react/spa.tsx"
 _EXTENSIONS = (".tsx", ".jsx", ".ts", ".js")
 
 
+_ENTRY_CACHE: Dict[bool, str] = {}
+
+
 def default_entry(spa: bool = False) -> str:
     """``resources/react/main.tsx`` (TypeScript) or ``main.jsx`` (``--js``)."""
+    dev_mode = ViteBridge.is_dev()
+    if not dev_mode and not is_debug() and spa in _ENTRY_CACHE:
+        return _ENTRY_CACHE[spa]
     stem = "resources/react/spa" if spa else "resources/react/main"
-    manifest = ViteBridge.manifest() if not ViteBridge.is_dev() else {}
+    manifest = ViteBridge.manifest() if not dev_mode else {}
+    resolved = stem + ".tsx"
     for ext in _EXTENSIONS:
         candidate = stem + ext
         if candidate in manifest or os.path.isfile(get_base_path(*candidate.split("/"))):
-            return candidate
-    return stem + ".tsx"
+            resolved = candidate
+            break
+    if not dev_mode and not is_debug():
+        _ENTRY_CACHE[spa] = resolved
+    return resolved
 BUILD_DIR = ("public", "build")
 BUILD_URL = "/public/build/"
 
@@ -137,6 +147,7 @@ class ViteBridge:
         cls._manifest = None
         cls._manifest_mtime = -1.0
         cls._version = ""
+        _ENTRY_CACHE.clear()
 
     # ── tags ────────────────────────────────────────────────────────────────
     @staticmethod

@@ -9,6 +9,7 @@ Drivers:
 No pickle is used for Redis values: cache poisoning cannot become RCE.
 """
 
+import asyncio
 import os
 import json
 import time
@@ -191,8 +192,47 @@ class Cache:
         if not cls._redis_warned:
             cls._redis_warned = True
             Logger.warning(f"[Lila Cache] Redis unavailable ({exc}); using in-memory cache.")
+        if cls._redis_sync is not None:
+            try:
+                cls._redis_sync.close()
+            except Exception:
+                pass
         cls._redis_sync = None
         cls._redis_async = None
+
+    @classmethod
+    def _get_redis_pubsub_sync(cls):
+        """Returns a dedicated synchronous Redis client with no read timeout for pub/sub."""
+        if cls._get_driver() != "redis" or not has_redis():
+            return None
+        if time.time() < cls._redis_failed_until:
+            return None
+        settings = cls._redis_settings()
+        try:
+            if settings["url"]:
+                client = _redis_module.from_url(
+                    settings["url"],
+                    socket_timeout=None,
+                    socket_connect_timeout=settings["timeout"],
+                    decode_responses=False,
+                    retry=None,
+                )
+            else:
+                client = _redis_module.Redis(
+                    host=settings["host"],
+                    port=settings["port"],
+                    password=settings["password"],
+                    db=settings["db"],
+                    socket_timeout=None,
+                    socket_connect_timeout=settings["timeout"],
+                    decode_responses=False,
+                    retry=None,
+                )
+            client.ping()
+            return client
+        except Exception as exc:
+            cls._mark_redis_down(exc)
+            return None
 
     @classmethod
     def _get_redis_sync(cls):
@@ -357,13 +397,43 @@ class Cache:
         expiry = time.time() + ttl if ttl > 0 else float("inf")
         try:
             payload = {"exp": expiry, "data": cls._serialize(value).decode("utf-8"), "key": key}
-            tmp = f"{path}.{os.getpid()}.tmp"
+            tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(payload, fh, ensure_ascii=False)
             os.replace(tmp, path)
             return True
         except Exception:
             return False
+
+    @classmethod
+    def _file_incr(cls, key: str, ttl: int) -> int:
+        path = cls._file_path(key)
+        if not path:
+            return cls._memory_incr(key, ttl)
+        with cls._lock:
+            now = time.time()
+            new_value = 1
+            expiry = now + ttl if ttl > 0 else float("inf")
+            if os.path.isfile(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as fh:
+                        record = json.load(fh)
+                    existing_exp = float(record.get("exp", 0))
+                    if existing_exp > now:
+                        val = cls._deserialize(record["data"].encode("utf-8"))
+                        new_value = (int(val) if val is not None else 0) + 1
+                        expiry = existing_exp
+                except Exception:
+                    pass
+            try:
+                payload = {"exp": expiry, "data": cls._serialize(new_value).decode("utf-8"), "key": key}
+                tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    json.dump(payload, fh, ensure_ascii=False)
+                os.replace(tmp, path)
+            except Exception:
+                pass
+            return new_value
 
     @classmethod
     def _file_delete(cls, key: str) -> None:
@@ -424,9 +494,14 @@ class Cache:
     def _memory_set(cls, key: str, value: Any, ttl: int) -> bool:
         now = time.time()
         expiry = now + ttl if ttl > 0 else float("inf")
+        entry_size = _estimate_size(value) + len(key) + 64
         with cls._lock:
             if key not in cls._DATA:
-                cls._memory_make_room(now, _estimate_size(value))
+                cls._memory_make_room(now, entry_size)
+            else:
+                delta = max(0, entry_size - cls._DATA.sizes.get(key, 0))
+                if delta > 0:
+                    cls._memory_make_room(now, delta)
             cls._DATA[key] = (value, expiry)
             cls._DATA.move_to_end(key)
         return True
@@ -596,10 +671,7 @@ class Cache:
                 except Exception as exc:
                     cls._mark_redis_down(exc)
         if driver == "file":
-            current = cls._file_get(key)
-            new_value = (int(current) if current is not None else 0) + 1
-            cls._file_set(key, new_value, ttl)
-            return new_value
+            return cls._file_incr(key, ttl)
         return cls._memory_incr(key, ttl)
 
     # --------------------------------------------------------------------------
@@ -728,7 +800,7 @@ class Cache:
                 except Exception as exc:
                     cls._mark_redis_down(exc)
         if driver == "file":
-            return cls.incr(key, ttl)
+            return await asyncio.to_thread(cls._file_incr, key, ttl)
         return cls._memory_incr(key, ttl)
 
     @classmethod

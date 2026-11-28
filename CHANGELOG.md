@@ -5,6 +5,55 @@ All notable changes to Lila Framework. The format follows
 
 ## [Unreleased]
 
+## [2.2.8] — 2026-11-28
+
+### Added
+
+- **Full Built-in Jinja `<x-*>` Component Library (`lila/resources/html/lila/components/`)**:
+  - Added `<x-button>` (variants, sizes, `href`, `action`/`method`/`confirm`/`loading-text`), `<x-input>` (label, error, `password-toggle`, `match`), `<x-textarea>` (`char-count`), `<x-select>`, `<x-checkbox>`, `<x-form>` (supports both `:model="PydanticModel"` and declarative `data-lila-form` with `toast`/`redirect`/`reset`/`confirm`/`target`), `<x-datatable>`, `<x-carousel>`, `<x-pagination>`, `<x-modal>`, `<x-drawer>`, `<x-theme-toggle>`, `<x-spinner>`, and `<x-skeleton>`.
+  - Added hyphenated-to-underscore component filename fallback (`<x-theme-toggle />` -> `theme_toggle.jinja`).
+- **Updated Default CLI Scaffolds (`lila auth`, `lila crud`)**:
+  - `lila auth` Jinja templates (`login`, `register`, `dashboard`, `profile`, `forgot-password`, `change-password`, `invalid-token`) and `lila crud` HTML views now use `<x-card>`, `<x-form>`, `<x-input>`, `<x-button>`, `<x-modal>`, `<x-badge>`, and `<x-theme-toggle>` out of the box.
+
+## [2.2.7] — 2026-11-28
+
+### Added
+
+- **JinjaX-style Components (`lila.core.components`)**:
+  - Use `<x-card>`, `<x-alert>`, `<x-badge>` or custom templates in `resources/html/components/*.jinja` with `:prop="expr"`, boolean flags, `attrs.merge("...")`, default `slot`, named `<x-slot name="footer">...</x-slot>`, and `{{ component("card", ...) }}`.
+- **Flash Messages for Jinja (`lila.core.flash`)**:
+  - Added `request.flash(message, category="info")` backed by a signed single-use `_lila_flash` cookie (`PureASGIFlashMiddleware`), exposed as `{{ flashes }}` in `render()` and automatically rendered as toasts by `lila-client.js`.
+- **Real Partial Rendering**:
+  - Requests carrying `X-Lila-Partial: 1` (with `layout=None`) skip rendering `lila/base.jinja` and return only the page fragment.
+- **Clean Desktop Build Workspace & UX (`lila.cli.desktop`, `lila.cli.installers`, `lila.core.desktop_bridge`)**:
+  - Moved PyInstaller `_desktop_entry.py`, `work/`, `spec/`, `stage/`, `icons/`, and WiX `.wxs` artifacts into `.lila/build/` so project roots stay clean and `dist/` only receives the final installer when `--installer` is used.
+  - `--installer msi|dmg|auto` now defaults to `--onedir` (faster startup, fewer AV false positives); added `--clean/--no-clean` for incremental PyInstaller builds; excluded unused GUI/dev toolkits and raw `resources/react/` source when `public/build` exists.
+  - Added `DesktopBridge.print_page()` and automatic persistence of desktop window width/height/position across restarts.
+- **Client-Side React Route Helpers (`lila react routes`, `@lila`)**:
+  - Added `lila react routes` (also updated by `lila react types` / `dev` / `build`) generating `resources/react/types/routes.ts` (`ROUTES` + `apiRoute()`).
+  - Added `setApiBaseUrl()` / `getApiBaseUrl()` (`VITE_API_URL`) in `@lila` so standalone client builds (web, mobile, desktop) can point `http()` at a remote Lila API server without mixing React and backend rendering.
+
+## [2.2.6] — 2026-11-28
+
+### Security
+
+- **Global CSRF middleware (`App(csrf=True)`)**: now verifies HTML form submissions (`application/x-www-form-urlencoded` and `multipart/form-data`) via `CSRF.verify_async()` instead of skipping them.
+- **JWT access-token helpers (`lila.core.auth`)**: `get_token()` and `get_user_id_by_token()` now reject `typ="refresh"` tokens with HTTP 401.
+- **Cross-platform path-traversal check (`Security.is_safe_path`)**: uses `posixpath.normpath` so `../secret.txt` and `..\\secret.txt` are reliably rejected on Windows as well as POSIX.
+- **Desktop notifications (`desktop_bridge.notify`)**: formats Windows PowerShell balloon notification strings as escaped single-quoted literals to prevent `$()` / variable expansion.
+- **Desktop LAN gateway (`lila.core.desktop_lan`)**: normalizes paths (including URL-encoded `..` and backslashes) before evaluating allow/deny rules, rejects conflicting `Content-Length` headers, bounds pairing body reads with timeouts, and prunes expired LAN sessions.
+
+### Fixed
+
+- **Redis Pub/Sub (`sse.py`, `websocket.py`, `cache.py`)**: pub/sub listeners now use a dedicated client with `socket_timeout=None` and `get_message(timeout=1.0)` plus clean connection teardown, preventing 0.75s timeout drops and leaked sockets.
+- **WebSockets (`lila.core.websocket`)**: `ping`/`pong` replies now go through `_send()` under the per-connection lock, `_send()` no longer recreates locks for disconnected clients, and async `on_disconnect` tasks are tracked.
+- **Sessions (`lila.core.session`)**: `max_age=0` now expires immediately, and `delete_async("session")` also clears the legacy `"auth"` fallback cookie and its server-side cache entry.
+- **Observability & Routing (`app.py`, `routing.py`)**: `/health`, `/health/details`, and `/metrics` are appended ahead of root SPA catch-alls; route `cache=N` now caches `Response` bodies (`render()` / `react_render()`) and includes `Accept`, `X-Lila-Partial`, and `X-Lila-React` in the cache key.
+- **Static files & Uploads (`static.py`, `files.py`)**: compressed static responses emit RFC-valid quoted ETags (`"hash-gzip"`) with `304 Not Modified` support; remote uploads validate request method/content-type before creating temp directories and always clean them up on early errors.
+- **Cache, DB, BaseModel & Migrations (`cache.py`, `database.py`, `base_model.py`, `migrations.py`)**: fixed `BaseModel.get_by_id()` sync `NameError`, escaped `%`/`_` wildcards in `__contains`/`__startswith`/`__endswith`, fixed `run_deduplicated()` early pop on cancellation, keyed SQLite write locks via `WeakKeyDictionary`, auto-connected in `migrations.apply_async()`, fixed file-cache `incr()` TTL preservation & thread-safe temp files, and enforced memory eviction on oversized overwrites.
+- **Jinja, UI & Client-Side React (`templates.py`, `ui.py`, `react.py`, `vite.py`, `lila/index.tsx`)**: fixed `public()` manifest cache key, returned `Markup` from `asset()`, ignored `<html>` inside Jinja comments/inline snippets when auto-wrapping, added `id`-scoped field prefixes and static Tailwind grid classes in `render_form()`, preserved multi-value query params in `render_pagination()`, allowed dotted SPA paths in `make_spa_handler`, included `styles`/`scripts` in `_head_payload`, cached `default_entry()` in production, and added `AbortController` race protection + CSRF meta sync + safe `history.state` fallback in React `PagesApp`.
+- **Desktop Mode (`desktop_bridge.py`, `desktop_menu.py`, `desktop_reports.py`, `lila/cli/desktop.py`, `config.py`)**: fixed Linux `XDG_DATA_HOME` app subdirectory, retained frozen single-instance lock handles on Linux/macOS and closed duplicate handles on Windows, baked `DB_NAME` into frozen builds, cleaned fallback browser temp profiles, allowed `http://localhost` in `download_verified`, handled `install_update()` Promise errors in the update modal, offloaded `desktop_reports` admin queries to `asyncio.to_thread`, and fixed build output path reporting.
+
 ## [2.2.4] — 2026-11-23
 
 ### Added

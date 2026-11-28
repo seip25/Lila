@@ -243,7 +243,10 @@ def get_token(token_str: str) -> Union[dict, JSONResponse]:
     try:
         if " " in token_str:
             token_str = token_str.strip().split(" ", 1)[1]
-        return jwt.decode(token_str, sec, algorithms=["HS256"])
+        payload = jwt.decode(token_str, sec, algorithms=["HS256"])
+        if payload.get("typ") == "refresh":
+            return JSONResponse({"session": False, "message": "Refresh token cannot be used as access token"}, status_code=401)
+        return payload
     except jwt.ExpiredSignatureError:
         return JSONResponse({"session": False, "message": "Token has expired"}, status_code=401)
     except jwt.InvalidTokenError:

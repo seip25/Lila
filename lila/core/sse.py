@@ -73,9 +73,11 @@ def format_event(data: Any = None, event: Optional[str] = None, id: Optional[str
                  retry: Optional[int] = None) -> bytes:
     lines = []
     if event:
-        lines.append(f"event: {str(event).replace(chr(10), ' ')}")
+        clean_event = str(event).replace("\r", " ").replace("\n", " ")
+        lines.append(f"event: {clean_event}")
     if id is not None:
-        lines.append(f"id: {str(id).replace(chr(10), ' ')}")
+        clean_id = str(id).replace("\r", " ").replace("\n", " ")
+        lines.append(f"id: {clean_id}")
     if retry is not None:
         lines.append(f"retry: {int(retry)}")
     payload = data if isinstance(data, str) else orjson_dumps(data).decode("utf-8")
@@ -257,16 +259,18 @@ class Channel:
         def listen():
             import time
 
-            while True:
-                client = Cache._get_redis_sync()
+            while not is_shutting_down():
+                client = Cache._get_redis_pubsub_sync()
                 if client is None:
                     time.sleep(5)
                     continue
+                pubsub = None
                 try:
                     pubsub = client.pubsub()
                     pubsub.subscribe(f"lila:sse:{self.name}")
-                    for raw in pubsub.listen():
-                        if raw.get("type") != "message":
+                    while not is_shutting_down():
+                        raw = pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                        if not raw or raw.get("type") != "message":
                             continue
                         message = orjson_loads(raw["data"])
                         if message.get("origin") == me or self._loop is None:
@@ -274,5 +278,15 @@ class Channel:
                         self._loop.call_soon_threadsafe(self._deliver, message)
                 except Exception:
                     time.sleep(2)
+                finally:
+                    if pubsub is not None:
+                        try:
+                            pubsub.close()
+                        except Exception:
+                            pass
+                    try:
+                        client.close()
+                    except Exception:
+                        pass
 
         threading.Thread(target=listen, daemon=True, name=f"lila-sse-{self.name}").start()

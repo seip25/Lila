@@ -170,7 +170,8 @@ lila desktop dev --title "My Desktop App" --width 1280 --height 850</code></pre>
         <ul class="list-disc ml-5 mt-2 space-y-1">
           <li><strong>Preferred (<code class="font-mono">pywebview</code>):</strong> Uses Microsoft WebView2 on Windows, WebKit on macOS, and WebKitGTK on Linux. Install with: <code class="font-mono">pip install "lila-framework[desktop]"</code></li>
           <li><strong>Fallback:</strong> if pywebview is not installed, Lila detects Edge, Chrome or Brave and launches an isolated standalone <code class="font-mono">--app</code> window; if none is found it opens the default browser.</li>
-        </ul>
+          <li><strong>Clean build workspace:</strong> intermediate PyInstaller files (<code>_desktop_entry.py</code>, <code>work/</code>, <code>spec/</code>, <code>stage/</code>, icons, WiX sources) are stored under <code>.lila/build/</code>. When <code>--installer</code> is enabled, builds default to <code>--onedir</code> for faster launch and <code>dist/</code> receives only the final installer and <code>latest.json</code>. Window size/position is remembered across launches and <code>window.pywebview.api.print_page()</code> triggers native printing.</li>
+      </ul>
       </div>
 
       <div class="p-4 rounded-xl border border-amber-200 dark:border-amber-900/40 bg-amber-50/60 dark:bg-amber-950/20 text-xs text-slate-700 dark:text-slate-300 my-6">
@@ -403,7 +404,7 @@ await desktop.sendTelemetryNow();</code></pre>
       </p>
       <ul class="list-disc ml-5 text-sm text-slate-600 dark:text-slate-400 space-y-1 mb-4">
         <li><strong>6-digit OTP pairing (<code>/_lila/lan/pair</code>):</strong> devices enter the temporary PIN shown by the desktop host (locked for 5 min after 5 wrong tries) to receive a signed <code>HttpOnly</code> <code>lila_lan</code> session cookie.</li>
-        <li><strong>Header &amp; path hardening:</strong> client-spoofed <code>X-Forwarded-*</code> / token headers are stripped; routes receive trusted <code>X-Forwarded-For</code> plus <code>is_lan_request(request)</code> and <code>lan_client_ip(request)</code>. Optional <code>DESKTOP_LAN_ALLOW</code> / <code>DESKTOP_LAN_DENY</code> patterns restrict sensitive paths.</li>
+        <li><strong>Header &amp; path hardening:</strong> client-spoofed <code>X-Forwarded-*</code> / token headers are stripped, paths are normalized before rule checks, and routes receive trusted <code>X-Forwarded-For</code> plus <code>is_lan_request(request)</code> and <code>lan_client_ip(request)</code>. Optional <code>DESKTOP_LAN_ALLOW</code> / <code>DESKTOP_LAN_DENY</code> patterns restrict sensitive paths.</li>
         <li><strong>HTTP, SSE &amp; WebSockets:</strong> works for mobile companion UIs (e.g. QR receipts/check-in) and local multiplayer LAN sessions (<code>WebSocketHub</code>).</li>
         <li><strong>On-demand SQLite backups:</strong> call <code>await desktop.createBackup()</code> to trigger a zero-downtime hot SQLite backup into AppData <code>backups/</code> at any time.</li>
       </ul>

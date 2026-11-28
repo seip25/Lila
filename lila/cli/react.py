@@ -340,6 +340,8 @@ def write_types(quiet: bool = False) -> bool:
             f"🧩 {path} {state}: {counts['tables']} model(s), {counts['schemas']} schema(s)",
             fg=typer.colors.GREEN,
         )
+    if os.path.isfile("main.py"):
+        write_routes(quiet=True)
     return True
 
 
@@ -350,6 +352,35 @@ def types_command():
         typer.secho("❌ app/ not found. Run this in the project root.", fg=typer.colors.RED)
         raise typer.Exit(code=1)
     if not write_types():
+        raise typer.Exit(code=1)
+    if os.path.isfile("main.py"):
+        write_routes(quiet=True)
+
+
+def write_routes(quiet: bool = False) -> bool:
+    """Regenerates resources/react/types/routes.ts from routes in main:app."""
+    from lila.core.config import ConfigLoader
+    from lila.core.typescript import write_routes as _write_routes
+
+    ConfigLoader.load()
+    try:
+        path, count, changed = _write_routes()
+    except Exception as exc:
+        typer.secho(f"⚠️ Could not generate TypeScript routes: {exc}", fg=typer.colors.YELLOW)
+        return False
+    if not quiet or changed:
+        state = "updated" if changed else "up to date"
+        typer.secho(f"🧭 {path} {state}: {count} route(s)", fg=typer.colors.GREEN)
+    return True
+
+
+@app.command("routes")
+def routes_command():
+    """Generate client-side TypeScript route helpers (resources/react/types/routes.ts) from main:app."""
+    if not os.path.isfile("main.py"):
+        typer.secho("❌ main.py not found. Run this in the project root.", fg=typer.colors.RED)
+        raise typer.Exit(code=1)
+    if not write_routes():
         raise typer.Exit(code=1)
 
 

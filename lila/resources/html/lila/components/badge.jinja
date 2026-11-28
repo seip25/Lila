@@ -1,0 +1,11 @@
+{% set _color = color | default("gray") %}
+{% set _colors = {
+  "gray": "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200",
+  "lila": "bg-lila-100/80 text-lila-700 dark:bg-lila-300/15 dark:text-lila-300",
+  "primary": "bg-lila-100/80 text-lila-700 dark:bg-lila-300/15 dark:text-lila-300",
+  "blue": "bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300",
+  "green": "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300",
+  "red": "bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300",
+  "amber": "bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
+} %}
+<span{{ attrs.merge("inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold " ~ _colors.get(_color, _colors["gray"])) }}>{{ slot }}</span>

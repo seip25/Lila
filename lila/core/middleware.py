@@ -189,11 +189,7 @@ class PureASGIDesktopGuardMiddleware:
 
 
 class PureASGICSRFMiddleware:
-    """Global CSRF guard for JSON/header clients.
-
-    HTML form bodies are verified by the ``@csrf`` decorator or
-    ``@router.post(..., csrf=True)`` after the body is parsed.
-    """
+    """Global CSRF guard for JSON, header, and form clients."""
     __slots__ = ("app",)
 
     def __init__(self, app: ASGIApp):
@@ -209,15 +205,8 @@ class PureASGICSRFMiddleware:
             await self.app(scope, receive, send)
             return
 
-        headers = dict(scope.get("headers", []))
-        content_type = headers.get(b"content-type", b"").decode("latin-1").lower()
-        if "application/x-www-form-urlencoded" in content_type or "multipart/form-data" in content_type:
-            # Body forms are handled by the route-level CSRF check.
-            await self.app(scope, receive, send)
-            return
-
         request = Request(scope, receive)
-        if not CSRF.verify(request):
+        if not await CSRF.verify_async(request):
             response = JSONResponse(
                 {"success": False, "message": "Invalid or missing CSRF token"}, status_code=403
             )

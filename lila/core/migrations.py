@@ -319,6 +319,8 @@ async def apply_async(db, ops: List[Dict[str, Any]], drop_columns: bool = False,
     """Applies safe operations (and drops when allowed); records history."""
     from lila.core.database import Base, _column_ddl
 
+    if not db._connected or db.engine is None:
+        db.connect()
     metadata = metadata or Base.metadata
     applied: List[Dict[str, Any]] = []
     async with db.engine.begin() as conn:

@@ -244,7 +244,8 @@ JWT.revoke_user(user.id)        # &quot;log out everywhere&quot; / after a passw
       <ul class="list-disc pl-6 space-y-1 text-sm mb-4">
         <li>Each refresh token works <b>once</b> and is rotated. Re-using an old one (a stolen copy) revokes the whole family.</li>
         <li>Refresh state (token id, family, expiry) lives in <code>app/data/lila_system.db</code>: shared by workers and kept across restarts; the tokens themselves are never stored.</li>
-        <li><code>@validate_token</code> accepts access tokens only; a refresh token gets 401.</li>
+        <li><code>@validate_token</code>, <code>get_token()</code>, and <code>get_user_id_by_token()</code> accept access tokens only; a refresh token gets 401.</li>
+        <li>Global <code>App(csrf=True)</code> enforces CSRF verification on JSON, header, and HTML form requests.</li>
       </ul>
     
       <h3 class="text-xl font-bold mt-8 mb-3">Content-Security-Policy (nonces)</h3>

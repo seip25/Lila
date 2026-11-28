@@ -1658,7 +1658,23 @@ def open_updates_modal(window: Any, config: Optional[DesktopMenuConfig] = None) 
   installBtn.addEventListener('click', function() {{
     if (window.pywebview && window.pywebview.api && window.pywebview.api.install_update) {{
       installBtn.disabled = true;
-      window.pywebview.api.install_update();
+      Promise.resolve(window.pywebview.api.install_update())
+        .then(function(res) {{
+          if (!res || res.ok === false) {{
+            installBtn.disabled = false;
+            var err = document.createElement('p');
+            err.style.cssText = 'margin:8px 0 0;color:#dc2626;font-size:13px';
+            err.textContent = (res && res.reason) ? res.reason : 'Update failed';
+            box.appendChild(err);
+          }}
+        }})
+        .catch(function(e) {{
+          installBtn.disabled = false;
+          var err = document.createElement('p');
+          err.style.cssText = 'margin:8px 0 0;color:#dc2626;font-size:13px';
+          err.textContent = (e && e.message) ? e.message : 'Update failed';
+          box.appendChild(err);
+        }});
     }}
   }});
 

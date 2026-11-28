@@ -284,7 +284,10 @@ createLilaSpa(() =&gt; &lt;AuthProvider&gt;&lt;RouterProvider router={router} /&
         <code>getReportSettings</code>, <code>setTelemetryOptIn</code> and <code>sendTelemetryNow</code>) as no-ops on the web — see <a href="desktop.html">Desktop</a>.
         Start a project with everything wired:
         <code>lila init -t full</code>. CRUD pages: <code>lila crud -m Product --react</code>; admin:
-        <code>lila admin --react</code>.</p>
+        <code>lila admin --react</code>. Run <code>lila react routes</code> to generate typed client-side
+        <code>ROUTES</code> / <code>apiRoute()</code> helpers in <code>resources/react/types/routes.ts</code>, and use
+        <code>setApiBaseUrl()</code> (or <code>VITE_API_URL</code>) when targeting a remote Lila API server from a
+        standalone web/mobile/desktop React client.</p>
     </article>
   </main>
 

@@ -27,8 +27,10 @@ app/cache/
 *.log
 
 # Lila local generated files
+.lila/
 .lila_secret
 _desktop_entry.py
+*.spec
 *.bak
 
 # Distribution & Packaging

@@ -1,0 +1,22 @@
+{% set _name = name | default("") %}
+{% set _id = attrs.get("id") or ("f-" ~ _name if _name else "") %}
+{% set _type = type | default("text") %}
+{% set _label = label if label is defined else "" %}
+{% set _has_error = error is defined and error %}
+<div class="{{ wrapper_class | default('') }}">
+  {% if _label %}
+  <label{% if _id %} for="{{ _id }}"{% endif %} class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">{{ _label }}</label>
+  {% endif %}
+  <div class="relative">
+    <input type="{{ _type }}"{% if _name %} name="{{ _name }}"{% endif %}{% if _id and not attrs.get("id") %} id="{{ _id }}"{% endif %}{% if value is defined and value is not none and _type != "password" %} value="{{ value }}"{% endif %}{% if placeholder is defined and placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if required is defined and required %} required{% endif %}{% if disabled is defined and disabled %} disabled{% endif %}{% if readonly is defined and readonly %} readonly{% endif %}{% if min is defined and min is not none %} min="{{ min }}"{% endif %}{% if max is defined and max is not none %} max="{{ max }}"{% endif %}{% if step is defined and step is not none %} step="{{ step }}"{% endif %}{% if minlength is defined and minlength is not none %} minlength="{{ minlength }}"{% endif %}{% if maxlength is defined and maxlength is not none %} maxlength="{{ maxlength }}"{% endif %}{% if pattern is defined and pattern %} pattern="{{ pattern }}"{% endif %}{% if autocomplete is defined and autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}{% if match is defined and match %} data-match="{{ match }}"{% endif %}{% if match_message is defined and match_message %} data-match-message="{{ match_message }}"{% endif %}{% if _has_error %} aria-invalid="true"{% endif %}{{ attrs.merge("input-lila w-full" ~ (" pr-10" if _type == "password" and password_toggle is defined and password_toggle else "")) }} />
+    {% if _type == "password" and password_toggle is defined and password_toggle %}
+    <button type="button" data-password-toggle aria-label="Toggle password" class="absolute inset-y-0 right-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs cursor-pointer">👁</button>
+    {% endif %}
+  </div>
+  {% if help is defined and help %}
+  <p class="mt-1 text-xs text-slate-400">{{ help }}</p>
+  {% endif %}
+  {% if _name %}
+  <p class="mt-1 text-xs font-medium text-red-600 dark:text-red-400" data-error-for="{{ _name }}"{% if not _has_error %} hidden{% endif %}>{{ error if _has_error else "" }}</p>
+  {% endif %}
+</div>

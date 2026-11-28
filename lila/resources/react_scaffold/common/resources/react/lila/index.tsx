@@ -156,10 +156,27 @@ function pathOf(href: string): string | null {
 }
 
 // ── http ────────────────────────────────────────────────────────────────────
-export async function http<T = any>(url: string, { method = "GET", body, headers = {}, ...rest }: HttpOptions = {}): Promise<T> {
+let configuredApiBaseUrl: string = ((import.meta as any).env?.VITE_API_URL || "").replace(/\/+$/, "");
+
+/** Sets the remote API base URL for standalone client builds (mobile, Capacitor, desktop). */
+export function setApiBaseUrl(url: string): void {
+  configuredApiBaseUrl = String(url || "").trim().replace(/\/+$/, "");
+}
+
+export function getApiBaseUrl(): string {
+  return configuredApiBaseUrl;
+}
+
+export async function http<T = any>(url: string, { method = "GET", body, headers = {}, credentials, ...rest }: HttpOptions = {}): Promise<T> {
   const verb = method.toUpperCase();
+  const targetUrl = configuredApiBaseUrl && url.startsWith("/") ? `${configuredApiBaseUrl}${url}` : url;
   const finalHeaders: Record<string, string> = { Accept: "application/json", ...headers };
-  const options: RequestInit = { method: verb, credentials: "same-origin", ...rest, headers: finalHeaders };
+  const options: RequestInit = {
+    method: verb,
+    credentials: credentials ?? (configuredApiBaseUrl ? "include" : "same-origin"),
+    ...rest,
+    headers: finalHeaders,
+  };
   if (verb !== "GET" && verb !== "HEAD") finalHeaders["X-CSRF-Token"] = csrfToken();
   if (body !== undefined) {
     if (body instanceof FormData || body instanceof URLSearchParams || body instanceof Blob) {
@@ -169,7 +186,7 @@ export async function http<T = any>(url: string, { method = "GET", body, headers
       finalHeaders["Content-Type"] = "application/json";
     }
   }
-  const res = await fetch(url, options);
+  const res = await fetch(targetUrl, options);
   const type = res.headers.get("content-type") || "";
   const data = type.includes("application/json") ? await res.json() : await res.text();
   if (!res.ok) {
@@ -418,6 +435,24 @@ function PagesApp({ initial, pages, layout: Layout }: { initial: PagesState; pag
   stateRef.current = state;
 
   useEffect(() => {
+    let activeController: AbortController | null = null;
+    let navSeq = 0;
+
+    const syncCsrfMeta = (token?: string) => {
+      if (!token) return;
+      const meta = document.querySelector('meta[name="csrf-token"]');
+      if (meta) meta.setAttribute("content", token);
+    };
+
+    const pushHistory = (replace: boolean, next: Page) => {
+      const fn = replace ? "replaceState" : "pushState";
+      try {
+        window.history[fn]({ lila: next }, "", next.url);
+      } catch {
+        window.history[fn]({}, "", next.url);
+      }
+    };
+
     const go = async (url: string, options: VisitOptions = {}) => {
       window.dispatchEvent(new CustomEvent("lila:navigate-start", { detail: { url } }));
       try {
@@ -428,18 +463,33 @@ function PagesApp({ initial, pages, layout: Layout }: { initial: PagesState; pag
     };
     const navigate = async (url: string, { method = "GET", data, replace = false, preserveScroll = false, headers = {} }: VisitOptions = {}) => {
       const verb = method.toUpperCase();
-      const res = await fetch(url, {
-        method: verb,
-        credentials: "same-origin",
-        headers: {
-          Accept: "application/json",
-          "X-Lila-React": "1",
-          "X-Lila-Version": stateRef.current.page.version || "",
-          ...(verb !== "GET" ? { "X-CSRF-Token": csrfToken(), "Content-Type": "application/json" } : {}),
-          ...headers,
-        },
-        body: verb !== "GET" && data !== undefined ? JSON.stringify(data) : undefined,
-      });
+      if (verb === "GET" && activeController) {
+        activeController.abort();
+      }
+      const controller = new AbortController();
+      if (verb === "GET") activeController = controller;
+      const mySeq = ++navSeq;
+
+      let res: Response;
+      try {
+        res = await fetch(url, {
+          method: verb,
+          credentials: "same-origin",
+          signal: controller.signal,
+          headers: {
+            Accept: "application/json",
+            "X-Lila-React": "1",
+            "X-Lila-Version": stateRef.current.page.version || "",
+            ...(verb !== "GET" ? { "X-CSRF-Token": csrfToken(), "Content-Type": "application/json" } : {}),
+            ...headers,
+          },
+          body: verb !== "GET" && data !== undefined ? JSON.stringify(data) : undefined,
+        });
+      } catch (err) {
+        if ((err as Error)?.name === "AbortError") return undefined;
+        throw err;
+      }
+      if (mySeq !== navSeq) return undefined;
       if (res.status === 409) {
         window.location.href = res.headers.get("X-Lila-Location") || url;
         return undefined;
@@ -451,14 +501,17 @@ function PagesApp({ initial, pages, layout: Layout }: { initial: PagesState; pag
         return undefined;
       }
       const next = await res.json();
+      if (mySeq !== navSeq) return undefined;
       if (!next || !next.component) {
         if (verb === "GET") window.location.href = res.url || url;
         return next;
       }
       const Component = await resolveComponent(pages, next.component);
+      if (mySeq !== navSeq) return undefined;
       currentPage = next;
+      syncCsrfMeta(next.csrf);
       startTransition(() => setState({ page: next, Component }));
-      window.history[replace ? "replaceState" : "pushState"]({ lila: next }, "", next.url);
+      pushHistory(replace, next);
       applyHead(next.head);
       if (!preserveScroll) window.scrollTo(0, 0);
       return next;
@@ -470,6 +523,7 @@ function PagesApp({ initial, pages, layout: Layout }: { initial: PagesState; pag
       if (saved && saved.component) {
         const Component = await resolveComponent(pages, saved.component);
         currentPage = saved;
+        syncCsrfMeta(saved.csrf);
         startTransition(() => setState({ page: saved, Component }));
         applyHead(saved.head);
       } else {
@@ -477,8 +531,13 @@ function PagesApp({ initial, pages, layout: Layout }: { initial: PagesState; pag
       }
     };
     window.addEventListener("popstate", onPop);
-    window.history.replaceState({ lila: stateRef.current.page }, "", window.location.href);
+    try {
+      window.history.replaceState({ lila: stateRef.current.page }, "", window.location.href);
+    } catch {
+      window.history.replaceState({}, "", window.location.href);
+    }
     return () => {
+      if (activeController) activeController.abort();
       window.removeEventListener("popstate", onPop);
       lilaNavigate = null;
     };

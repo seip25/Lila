@@ -165,6 +165,21 @@ function lilaEscapeAttr(value) {
           }
         }
       }
+      const flashEls = container.querySelectorAll("[data-lila-flashes]");
+      for (const fel of flashEls) {
+        const raw = fel.getAttribute("data-lila-flashes") || "[]";
+        fel.remove();
+        try {
+          const list = JSON.parse(raw);
+          if (Array.isArray(list)) {
+            for (const item of list) {
+              if (item && item.message) {
+                lila("toast", { title: item.message, type: item.category || "info" });
+              }
+            }
+          }
+        } catch {}
+      }
     },
 
     unmountNonPersistent(container = document) {

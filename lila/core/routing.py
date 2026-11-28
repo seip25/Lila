@@ -416,12 +416,23 @@ class Router:
                     fingerprint_src = f"{request.headers.get('cookie', '')}|{request.headers.get('authorization', '')}"
                     identity = hashlib.sha256(fingerprint_src.encode("utf-8", errors="ignore")).hexdigest()[:16]
                 lang = request.headers.get("accept-language", "")[:24]
+                accept = request.headers.get("accept", "")[:48]
+                partial = request.headers.get("x-lila-partial", "")[:8]
+                react_hdr = request.headers.get("x-lila-react", "")[:8]
                 # Use the concrete path (not the route pattern) so /items/1 and
                 # /items/2 never share a cache entry.
-                cache_key = f"route:{request.method}:{request.url.path}:{request.url.query}:{identity}:{lang}"
+                cache_key = (
+                    f"route:{request.method}:{request.url.path}:{request.url.query}"
+                    f":{identity}:{lang}:{accept}:{partial}:{react_hdr}"
+                )
                 cached = await Cache.get_async(cache_key)
                 if cached is not None:
-                    if isinstance(cached, (dict, list)):
+                    if isinstance(cached, dict) and cached.get("__lila_cached_response__"):
+                        cached_res = Response(
+                            content=cached.get("body", b""),
+                            media_type=cached.get("media_type"),
+                        )
+                    elif isinstance(cached, (dict, list)):
                         cached_res = JSONResponse(cached)
                     elif isinstance(cached, str):
                         cached_res = HTMLResponse(cached)
@@ -585,6 +596,23 @@ class Router:
                     await Cache.set_async(cache_key, result.model_dump(), ttl=cache)
                 elif isinstance(result, (dict, list, str)):
                     await Cache.set_async(cache_key, result, ttl=cache)
+                elif (
+                    isinstance(final_res, Response)
+                    and getattr(final_res, "body", None) is not None
+                    and not final_res.headers.getlist("set-cookie")
+                ):
+                    body = final_res.body
+                    if isinstance(body, (bytes, bytearray)):
+                        body = bytes(body).decode("utf-8", errors="ignore")
+                    await Cache.set_async(
+                        cache_key,
+                        {
+                            "__lila_cached_response__": True,
+                            "body": body,
+                            "media_type": final_res.media_type,
+                        },
+                        ttl=cache,
+                    )
 
             return final_res
 

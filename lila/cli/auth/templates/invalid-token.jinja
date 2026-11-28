@@ -1,6 +1,6 @@
 <main
     class="min-h-screen bg-bg-body dark:bg-bg-body-dark flex flex-col justify-center items-center px-4 py-12 transition-colors duration-300 font-sans">
-    <div class="card w-full max-w-md p-8 text-center transform hover:scale-101">
+    <x-card class="w-full max-w-md p-8 text-center">
         <div
             class="w-16 h-16 bg-red-50 dark:bg-red-950/30 text-red-500 rounded-full flex items-center justify-center mx-auto mb-6 text-3xl">
             ⚠️
@@ -14,21 +14,15 @@
             {{ translate['your password reset link is invalid or has expired.'] | default('Your password reset link is invalid or has expired.') }}
         </p>
 
-        <a href="/forgot-password" class="btn btn-primary w-full justify-center">
+        <x-button href="/forgot-password" variant="primary" class="w-full justify-center">
             {{ translate['request new password reset link'] | default('Request a new password reset link') }}
-        </a>
-    </div>
+        </x-button>
+    </x-card>
 
     <!-- Language Selector -->
     <div class="mt-8 w-full max-w-md flex justify-center gap-2">
-        <a href="?lang=es" class="btn-secondary text-xs px-3 py-1.5 rounded-lg">
-            <span>🇪🇸</span> Español
-        </a>
-        <a href="?lang=en" class="btn-secondary text-xs px-3 py-1.5 rounded-lg">
-            <span>🇺🇸</span> English
-        </a>
-        <a href="?lang=pt" class="btn-secondary text-xs px-3 py-1.5 rounded-lg">
-            <span>🇧🇷</span> Português
-        </a>
+        <x-button href="?lang=es" variant="secondary" size="sm"><span>🇪🇸</span> Español</x-button>
+        <x-button href="?lang=en" variant="secondary" size="sm"><span>🇺🇸</span> English</x-button>
+        <x-button href="?lang=pt" variant="secondary" size="sm"><span>🇧🇷</span> Português</x-button>
     </div>
 </main>

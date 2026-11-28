@@ -1,0 +1,15 @@
+{% set _name = name | default("") %}
+{% set _id = attrs.get("id") or ("f-" ~ _name if _name else "") %}
+{% set _has_error = error is defined and error %}
+<div class="{{ wrapper_class | default('') }}">
+  <label class="inline-flex items-center gap-2 text-sm cursor-pointer">
+    <input type="checkbox"{% if _name %} name="{{ _name }}"{% endif %}{% if _id and not attrs.get("id") %} id="{{ _id }}"{% endif %} value="{{ value | default('1') }}" data-unchecked="{{ unchecked | default('0') }}"{% if checked is defined and checked %} checked{% endif %}{% if disabled is defined and disabled %} disabled{% endif %}{{ attrs.merge("w-4 h-4 accent-lila-700 dark:accent-lila-300") }} />
+    <span>{{ label if label is defined and label else slot }}</span>
+  </label>
+  {% if help is defined and help %}
+  <p class="mt-1 text-xs text-slate-400">{{ help }}</p>
+  {% endif %}
+  {% if _name %}
+  <p class="mt-1 text-xs font-medium text-red-600 dark:text-red-400" data-error-for="{{ _name }}"{% if not _has_error %} hidden{% endif %}>{{ error if _has_error else "" }}</p>
+  {% endif %}
+</div>

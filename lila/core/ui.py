@@ -62,11 +62,12 @@ def _label_text(name: str) -> str:
 class UI:
     """``{{ ui.input(...) }}``, ``{{ ui.button(...) }}``... (Tailwind classes included)."""
 
-    def __init__(self, trans: Optional[dict] = None):
+    def __init__(self, trans: Optional[dict] = None, prefix: str = "f"):
         self.trans = trans
+        self.prefix = prefix or "f"
 
     def _field(self, name, label, control, help=None, error=None, wrapper_class="") -> Markup:
-        field_id = f"f-{name}"
+        field_id = f"{self.prefix}-{name}"
         label_html = f'<label for="{esc(field_id)}" class="{LABEL_CLASS}">{esc(_translate(label, self.trans))}</label>' if label else ""
         help_html = f'<p class="{HELP_CLASS}">{esc(_translate(help, self.trans))}</p>' if help else ""
         error_html = (
@@ -79,8 +80,9 @@ class UI:
               required: bool = False, help: Optional[str] = None, error: Optional[str] = None,
               placeholder: Optional[str] = None, wrapper_class: str = "", **attrs) -> Markup:
         css = attrs.pop("class_", None) or attrs.pop("css_class", None) or INPUT_CLASS
+        field_id = f"{self.prefix}-{name}"
         control = (
-            f'<input id="f-{esc(name)}" name="{esc(name)}"'
+            f'<input id="{esc(field_id)}" name="{esc(name)}"'
             + _attrs({"type": type, "value": None if value is None or type == "password" else value,
                       "required": required, "placeholder": _translate(placeholder, self.trans),
                       "aria-invalid": "true" if error else None, "class": css, **attrs})
@@ -92,8 +94,9 @@ class UI:
                  help: Optional[str] = None, error: Optional[str] = None, rows: int = 4,
                  wrapper_class: str = "", **attrs) -> Markup:
         css = attrs.pop("class_", None) or INPUT_CLASS
+        field_id = f"{self.prefix}-{name}"
         control = (
-            f'<textarea id="f-{esc(name)}" name="{esc(name)}"'
+            f'<textarea id="{esc(field_id)}" name="{esc(name)}"'
             + _attrs({"rows": rows, "required": required, "class": css, **attrs})
             + f">{esc('' if value is None else str(value))}</textarea>"
         )
@@ -112,8 +115,9 @@ class UI:
         for key, text in items:
             selected = " selected" if value is not None and str(key) == str(value) else ""
             opts.append(f'<option value="{esc(str(key))}"{selected}>{esc(str(_translate(str(text), self.trans)))}</option>')
+        field_id = f"{self.prefix}-{name}"
         control = (
-            f'<select id="f-{esc(name)}" name="{esc(name)}"'
+            f'<select id="{esc(field_id)}" name="{esc(name)}"'
             + _attrs({"required": required, "class": css, **attrs}) + ">" + "".join(opts) + "</select>"
         )
         return self._field(name, label, control, help, error, wrapper_class)
@@ -121,9 +125,10 @@ class UI:
     def checkbox(self, name: str, label: Optional[str] = None, checked: bool = False, value: str = "1",
                  unchecked: Optional[str] = "0", help: Optional[str] = None, error: Optional[str] = None,
                  **attrs) -> Markup:
+        field_id = f"{self.prefix}-{name}"
         control = (
             f'<label class="inline-flex items-center gap-2 text-sm cursor-pointer">'
-            f'<input type="checkbox" id="f-{esc(name)}" name="{esc(name)}"'
+            f'<input type="checkbox" id="{esc(field_id)}" name="{esc(name)}"'
             + _attrs({"value": value, "checked": checked, "data-unchecked": unchecked,
                       "class": "w-4 h-4 accent-lila-700 dark:accent-lila-300", **attrs})
             + f'> <span>{esc(_translate(label, self.trans) or "")}</span></label>'
@@ -293,7 +298,8 @@ def render_form(
     trans: Optional[dict] = None,
 ) -> Markup:
     """``<form data-lila-form>`` whose inputs mirror the Pydantic validation rules."""
-    ui = UI(trans)
+    form_id = id or f"form-{secrets.token_hex(3)}"
+    ui = UI(trans, prefix=id or "f")
     values = dict(values or {})
     errors = dict(errors or {})
     model_fields = getattr(model, "model_fields", {})
@@ -323,7 +329,7 @@ def render_form(
             parts.append(ui.input(name, type=w["type"], value=value, required=w["required"],
                                   placeholder=w["placeholder"], **common, **w["attrs"]))
     form_attrs = {
-        "id": id or f"form-{secrets.token_hex(3)}",
+        "id": form_id,
         "action": action or None,
         "method": "get" if method.lower() == "get" else "post",
         "data-method": method.upper() if method.lower() not in ("get", "post") else None,
@@ -336,7 +342,12 @@ def render_form(
         "class": "space-y-4",
         **(attrs or {}),
     }
-    grid = f'<div class="grid grid-cols-1 md:grid-cols-{int(columns)} gap-4">' if columns > 1 else "<div class=\"space-y-4\">"
+    _GRID_COLS = {2: "md:grid-cols-2", 3: "md:grid-cols-3", 4: "md:grid-cols-4"}
+    grid = (
+        f'<div class="grid grid-cols-1 {_GRID_COLS.get(int(columns), "md:grid-cols-2")} gap-4">'
+        if columns > 1
+        else '<div class="space-y-4">'
+    )
     msg = '<div data-message hidden></div>' if message else ""
     button = ui.button(submit, type="submit", **{"data-loading-text": "..."})
     return Markup(f"<form{_attrs(form_attrs)}>{csrf_input}{grid}{''.join(parts)}</div>{msg}<div>{button}</div></form>")
@@ -352,12 +363,14 @@ def render_pagination(page: Dict[str, Any], request: Any = None, param: str = "p
         return Markup("")
     current = int(page.get("page", 1))
     pages = int(page.get("pages", 1))
-    query = dict(request.query_params) if request is not None and hasattr(request, "query_params") else {}
+    qp = getattr(request, "query_params", None) if request is not None else None
+    raw_items = qp.multi_items() if hasattr(qp, "multi_items") else (qp.items() if qp else [])
+    base_items = [(k, v) for k, v in raw_items if k != param]
     path = request.url.path if request is not None and hasattr(request, "url") else ""
 
     def href(n: int) -> str:
-        query[param] = str(n)
-        return f"{path}?{urlencode(query)}"
+        items_q = [*base_items, (param, str(n))]
+        return f"{path}?{urlencode(items_q, doseq=True)}"
 
     base = "min-w-9 h-9 px-3 inline-flex items-center justify-center rounded-lg text-sm font-semibold border transition"
     normal = f"{base} border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"

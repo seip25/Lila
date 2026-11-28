@@ -1,0 +1,12 @@
+<div{{ attrs.merge("rounded-2xl border border-slate-200 dark:border-slate-800 bg-surface dark:bg-surface-dark shadow-sm p-6") }}>
+  {% if title or subtitle %}
+  <div class="mb-4">
+    {% if title %}<h3 class="text-lg font-bold text-slate-900 dark:text-white">{{ title }}</h3>{% endif %}
+    {% if subtitle %}<p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">{{ subtitle }}</p>{% endif %}
+  </div>
+  {% endif %}
+  <div class="text-sm text-slate-700 dark:text-slate-300">{{ slot }}</div>
+  {% if slots.footer %}
+  <div class="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2">{{ slots.footer }}</div>
+  {% endif %}
+</div>

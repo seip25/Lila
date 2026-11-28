@@ -83,6 +83,8 @@ def _head_payload(page: Dict[str, Any], raw_jsonld: Any, lang: str) -> Dict[str,
         "og_type": page.get("og_type") or "website",
         "url": page.get("url") or "",
         "meta": page.get("meta") or [],
+        "styles": page.get("styles") or [],
+        "scripts": page.get("scripts") or [],
         "jsonld": [item for item in jsonld if item],
         "lang": lang,
     }
@@ -334,7 +336,10 @@ async def resolve_spa_meta(request: Request, relative: str, default: Any, routes
     return merged
 
 
-_STATIC_EXT_RE = re.compile(r"\.[A-Za-z0-9]{1,8}$")
+_STATIC_EXT_RE = re.compile(
+    r"\.(?:js|mjs|cjs|css|map|png|jpe?g|gif|webp|svg|ico|avif|woff2?|ttf|eot|otf|json|xml|txt|pdf|zip|mp4|webm|mp3|wav|wasm)$",
+    re.IGNORECASE,
+)
 
 
 def make_spa_handler(mount: str, meta: Optional[Dict[str, Any]] = None, entry: Any = None,

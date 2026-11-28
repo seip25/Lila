@@ -41,6 +41,7 @@ class WebSocketHub:
         self.loop = None
         self._pubsub_started = False
         self._send_locks: Dict[WebSocket, asyncio.Lock] = {}
+        self._bg_tasks: Set[asyncio.Task] = set()
         self.join_guard: Optional[Callable] = None
 
     def _ensure_pubsub(self) -> None:
@@ -55,29 +56,42 @@ class WebSocketHub:
 
         def _listener():
             while True:
-                r = Cache._get_redis_sync()
+                r = Cache._get_redis_pubsub_sync()
                 if not r:
                     time.sleep(5)
                     continue
+                ps = None
                 try:
                     ps = r.pubsub()
                     ps.subscribe("lila:ws:pubsub")
-                    for msg in ps.listen():
-                        if msg.get("type") == "message":
-                            try:
-                                payload = orjson_loads(msg["data"])
-                                if (
-                                    payload.get("worker_id") != self.worker_id
-                                    and self.loop
-                                    and self.loop.is_running()
-                                ):
-                                    asyncio.run_coroutine_threadsafe(
-                                        self._handle_pubsub_msg(payload), self.loop
-                                    )
-                            except Exception:
-                                pass
+                    while True:
+                        msg = ps.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                        if not msg or msg.get("type") != "message":
+                            continue
+                        try:
+                            payload = orjson_loads(msg["data"])
+                            if (
+                                payload.get("worker_id") != self.worker_id
+                                and self.loop
+                                and self.loop.is_running()
+                            ):
+                                asyncio.run_coroutine_threadsafe(
+                                    self._handle_pubsub_msg(payload), self.loop
+                                )
+                        except Exception:
+                            pass
                 except Exception:
                     time.sleep(2)
+                finally:
+                    if ps is not None:
+                        try:
+                            ps.close()
+                        except Exception:
+                            pass
+                    try:
+                        r.close()
+                    except Exception:
+                        pass
 
         self._pubsub_started = True
         threading.Thread(target=_listener, daemon=True).start()
@@ -171,7 +185,17 @@ class WebSocketHub:
                 if asyncio.iscoroutine(res):
                     # Schedule task if event loop is alive
                     if self.loop and self.loop.is_running():
-                        self.loop.create_task(res)
+                        task = self.loop.create_task(res)
+                        self._bg_tasks.add(task)
+
+                        def _done(t: asyncio.Task) -> None:
+                            self._bg_tasks.discard(t)
+                            if not t.cancelled():
+                                exc = t.exception()
+                                if exc is not None:
+                                    Logger.error(f"WebSocket on_disconnect task error: {exc}")
+
+                        task.add_done_callback(_done)
             except Exception as e:
                 Logger.error(f"WebSocket on_disconnect handler error: {e}")
 
@@ -195,6 +219,8 @@ class WebSocketHub:
     async def _send(self, websocket: WebSocket, payload: str, timeout: float = 2.0) -> bool:
         lock = self._send_locks.get(websocket)
         if lock is None:
+            if websocket not in self.active_connections:
+                return False
             lock = asyncio.Lock()
             self._send_locks[websocket] = lock
         try:
@@ -280,7 +306,7 @@ class WebSocketHub:
                     break
                 # Heartbeat ping check
                 if msg == "ping":
-                    await websocket.send_text("pong")
+                    await self._send(websocket, "pong")
                     continue
 
                 try:
@@ -294,7 +320,7 @@ class WebSocketHub:
                 data = parsed.get("data")
 
                 if event == "ping":
-                    await websocket.send_text('{"event": "pong"}')
+                    await self._send(websocket, '{"event": "pong"}')
                     continue
 
                 if event == "join":

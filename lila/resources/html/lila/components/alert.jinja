@@ -1,0 +1,14 @@
+{% set _type = type | default("info") %}
+{% set _styles = {
+  "success": "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200",
+  "error": "bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-800 dark:text-red-200",
+  "warning": "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-200",
+  "info": "bg-lila-50 dark:bg-lila-950/50 border-lila-200 dark:border-lila-300/25 text-lila-800 dark:text-lila-200"
+} %}
+{% set _role = "alert" if _type in ("error", "warning") else "status" %}
+<div role="{{ _role }}"{{ attrs.merge("flex items-start justify-between rounded-xl border px-4 py-3 text-sm " ~ _styles.get(_type, _styles["info"])) }}{% if dismissible %} data-removable="true"{% endif %}>
+  <div>{{ slot }}</div>
+  {% if dismissible %}
+  <button type="button" data-remove aria-label="Close" class="ml-3 opacity-60 hover:opacity-100 cursor-pointer">&times;</button>
+  {% endif %}
+</div>

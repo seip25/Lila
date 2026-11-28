@@ -407,10 +407,7 @@ def generate_html_template(model_name: str, route_name: str, columns: list) -> s
             continue
         field_type = "text"
         form_fields.append(
-            f'      <div>\n'
-            f'        <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">{col.capitalize()}</label>\n'
-            f'        <input name="{col}" id="field_{col}" type="{field_type}" class="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300" />\n'
-            f'      </div>'
+            f'        <x-input name="{col}" id="field_{col}" type="{field_type}" label="{col.capitalize()}" />'
         )
     form_fields_html = "\n".join(form_fields)
 
@@ -424,37 +421,33 @@ def generate_html_template(model_name: str, route_name: str, columns: list) -> s
         <p class="text-xs text-slate-400 mt-1 font-semibold">Active CRUD Table with View Transitions</p>
       </div>
       <div class="flex items-center gap-3">
-        <button data-onclick="fetchData" class="btn bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs px-3.5 py-2">
+        <x-button variant="light" size="sm" data-onclick="fetchData">
           <span>🔄</span> Refresh
-        </button>
-        <button data-onclick="openModal" class="btn btn-primary text-xs px-4 py-2">
+        </x-button>
+        <x-button variant="primary" size="sm" data-onclick="openModal">
           <span>➕</span> New {model_name}
-        </button>
+        </x-button>
       </div>
     </header>
 
-    <article class="card p-6">
+    <x-card class="p-6">
       <div id="datatable-container" class="overflow-x-auto"></div>
-    </article>
+    </x-card>
 
-    <dialog id="crud-dialog" class="m-auto fixed inset-0 rounded-2xl p-6 bg-surface dark:bg-surface-dark border border-slate-200 dark:border-slate-800 shadow-xl max-w-md w-full backdrop:bg-slate-950/40">
-      <div class="flex items-center justify-between mb-4 border-b border-slate-100 dark:border-slate-800 pb-3">
-        <h3 id="modal-title" class="text-lg font-bold text-slate-900 dark:text-white">New {model_name}</h3>
-        <button data-close-modal class="text-slate-400 hover:text-slate-600 text-lg cursor-pointer">&times;</button>
-      </div>
+    <x-modal id="crud-dialog" title="New {model_name}" title-id="modal-title" class="max-w-md">
       <form id="crud-form" class="space-y-3">
         <input type="hidden" id="recordId" name="id" value="" />
 {form_fields_html}
         <div class="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-800 mt-4">
-          <button type="button" data-close-modal class="btn bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs px-4 py-2">
+          <x-button type="button" variant="light" size="sm" data-close-modal>
             Cancel
-          </button>
-          <button type="submit" class="btn btn-primary text-xs px-4 py-2">
+          </x-button>
+          <x-button type="submit" variant="primary" size="sm">
             Save
-          </button>
+          </x-button>
         </div>
       </form>
-    </dialog>
+    </x-modal>
 
   <script{{{{ nonce_attr }}}}>
     // ``var``/function declarations: the SPA router re-runs this script on
