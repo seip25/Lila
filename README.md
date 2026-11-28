@@ -33,8 +33,9 @@ reachable, and a file cache fallback.
   components (toast, snackbar, command palette, drawer, tabs, carousel, DataTable).
 - 🧩 **Templates without boilerplate**: a page is just its HTML. `render()` adds the
   layout, `<title>`, description, Open Graph, JSON-LD, icon, styles and scripts;
-  `{{ datatable(...) }}` and `{{ carousel(...) }}` build components from Jinja, and
-  `data-lila-form` / `data-action` send forms and buttons without page scripts.
+  built-in JinjaX-style `<x-*>` components (`<x-card>`, `<x-form>`, `<x-input>`,
+  `<x-button>`, `<x-datatable>`, `<x-modal>`, `<x-drawer>`, etc.), `request.flash()`,
+  and `data-lila-form` / `data-action` build interactive UIs without page scripts.
 - 💾 **Zero infrastructure by default**: Async SQLite with WAL, an in-memory LRU
   cache, and `CACHE_DRIVER="file"` for a persistent fallback. `CACHE_DRIVER="redis"`
   is used only when the Redis package is installed **and the server answers**;
@@ -166,6 +167,39 @@ async def dashboard(request: Request):
 ```
 
 Templates written for 2.0.0 with `{% extends %}` keep working unchanged.
+
+### JinjaX-Style Components (`<x-*>`) & Flash Messages
+
+Lila includes 17 built-in HTML-tag components (`<x-card>`, `<x-alert>`, `<x-badge>`,
+`<x-button>`, `<x-form>`, `<x-input>`, `<x-textarea>`, `<x-select>`, `<x-checkbox>`,
+`<x-datatable>`, `<x-carousel>`, `<x-pagination>`, `<x-modal>`, `<x-drawer>`,
+`<x-theme-toggle>`, `<x-spinner>`, `<x-skeleton>`) and lets you define your own
+in `resources/html/components/*.jinja`. Both `lila auth` and `lila crud` use them
+out of the box.
+
+```jinja
+<x-card title="Profile" subtitle="Account settings">
+  <x-form action="/api/profile" method="put" toast="Saved" reset>
+    <x-input name="name" label="Full name" :value="user.name" required />
+    <x-input name="password" type="password" label="New password" password-toggle />
+    <x-button type="submit" variant="primary" loading-text="Saving...">Save</x-button>
+  </x-form>
+
+  <x-slot name="footer">
+    <x-button action="/api/account" method="DELETE" confirm="Delete account?" variant="danger" size="sm">
+      Delete account
+    </x-button>
+  </x-slot>
+</x-card>
+
+<x-datatable :data="orders" :columns='["id", ("total", "Total"), "status"]' :rows_per_page="10" />
+```
+
+Custom components support `:prop="expr"` (Python/Jinja evaluation), boolean
+attributes, `attrs.merge("...")`, default `{{ slot }}`, and named
+`{{ slots.footer }}`. For server redirects, `request.flash("Saved", "success")`
+stores a signed one-time cookie that renders automatically as a toast on the
+next page load.
 
 ### Forms without JavaScript
 

@@ -806,19 +806,51 @@ async def contact_submit(request: Request):
 
       <h3 class="mt-8 text-2xl font-semibold">JinjaX-Style Components &amp; Flash Messages</h3>
       <p>
-        Create reusable templates in <code>resources/html/components/</code> (or use Lila's built-in
+        Create reusable templates in <code>resources/html/components/</code> (or use Lila's 17 built-in components:
         <code>&lt;x-card&gt;</code>, <code>&lt;x-alert&gt;</code>, <code>&lt;x-badge&gt;</code>,
         <code>&lt;x-button&gt;</code>, <code>&lt;x-form&gt;</code>, <code>&lt;x-input&gt;</code>,
         <code>&lt;x-textarea&gt;</code>, <code>&lt;x-select&gt;</code>, <code>&lt;x-checkbox&gt;</code>,
         <code>&lt;x-datatable&gt;</code>, <code>&lt;x-carousel&gt;</code>, <code>&lt;x-pagination&gt;</code>,
         <code>&lt;x-modal&gt;</code>, <code>&lt;x-drawer&gt;</code>, <code>&lt;x-theme-toggle&gt;</code>,
         <code>&lt;x-spinner&gt;</code>, and <code>&lt;x-skeleton&gt;</code>) and invoke them
-        as HTML tags with <code>:prop="expr"</code>, <code>attrs.merge("...")</code>, and named
-        <code>&lt;x-slot name="footer"&gt;</code> blocks. Both <code>lila auth</code> and <code>lila crud</code>
-        generate Jinja templates using these components by default. Use <code>request.flash("Saved", "success")</code> in route
-        handlers before redirecting to automatically display signed single-use toast notifications on the next render,
-        while <code>X-Lila-Partial: 1</code> renders only the fragment without wrapping the base layout.
+        as HTML tags with <code>:prop="expr"</code>, <code>attrs.merge("...")</code>, default <code>{{ slot }}</code>,
+        and named <code>&lt;x-slot name="footer"&gt;</code> blocks. Both <code>lila auth</code> and <code>lila crud</code>
+        generate Jinja templates using these components by default.
       </p>
+      <pre><code class="language-html">&lt;x-card title="Users" subtitle="Manage active accounts"&gt;
+  &lt;x-form action="/api/users" method="post" toast="User created" refresh="#users-table" reset&gt;
+    &lt;x-input name="name" label="Name" required /&gt;
+    &lt;x-select name="role" label="Role" :options='[{"value": "user", "label": "User"}, {"value": "admin", "label": "Admin"}]' /&gt;
+    &lt;x-button type="submit" variant="primary" loading-text="Creating..."&gt;Create&lt;/x-button&gt;
+  &lt;/x-form&gt;
+
+  &lt;x-datatable id="users-table" :data="users" :columns='["id", "name", "role"]' :rows_per_page="10" /&gt;
+
+  &lt;x-slot name="footer"&gt;
+    &lt;x-button action="/api/users/1" method="DELETE" confirm="Delete user?" variant="danger" size="sm"&gt;Delete&lt;/x-button&gt;
+  &lt;/x-slot&gt;
+&lt;/x-card&gt;</code></pre>
+      <p>
+        A custom component in <code>resources/html/components/stat_card.jinja</code> receives passed props,
+        <code>attrs</code>, <code>slot</code>, and <code>slots</code>:
+      </p>
+      <pre><code class="language-html">&lt;!-- resources/html/components/stat_card.jinja --&gt;
+&lt;div{{ attrs.merge("rounded-xl border p-4 bg-surface") }}&gt;
+  &lt;p class="text-xs text-slate-500"&gt;{{ label }}&lt;/p&gt;
+  &lt;div class="text-2xl font-bold mt-1"&gt;{{ slot }}&lt;/div&gt;
+&lt;/div&gt;
+
+&lt;!-- Usage --&gt;
+&lt;x-stat-card label="Revenue" class="border-emerald-300"&gt;$12,400&lt;/x-stat-card&gt;</code></pre>
+      <p>
+        Use <code>request.flash("Saved", "success")</code> in route handlers before redirecting to automatically
+        display signed single-use toast notifications on the next render, while <code>X-Lila-Partial: 1</code>
+        renders only the fragment without wrapping the base layout.
+      </p>
+      <pre><code class="language-python">@router.post("/settings")
+async def save_settings(request: Request):
+    request.flash("Settings updated", "success")
+    return RedirectResponse("/settings", status_code=303)</code></pre>
 
       <h3 class="mt-8 text-2xl font-semibold">Performance Notes</h3>
       <p>
