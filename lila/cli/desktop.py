@@ -873,7 +873,7 @@ finally:
         "--collect-all", "lila",
         "--collect-submodules", "app",
         "--collect-submodules", "uvicorn",
-        "--paths", ".",
+        "--paths", os.path.abspath("."),
         "--paths", lila_root,
     ]
     for mod_excl in ("tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6", "pytest", "ruff", "mypy", "pip", "setuptools"):
@@ -896,33 +896,39 @@ finally:
         pyinstaller_cmd.append("--windowed")
 
     if icon_path:
-        pyinstaller_cmd.extend(["--icon", icon_path])
+        pyinstaller_cmd.extend(["--icon", os.path.abspath(icon_path)])
     if sys.platform == "darwin":
         pyinstaller_cmd.extend(["--osx-bundle-identifier", app_id])
 
     sep = ";" if sys.platform == "win32" else ":"
+
+    def _add_data(src: str, dest: str) -> None:
+        # PyInstaller resolves relative --add-data sources against --specpath
+        # (.lila/build/spec), not the project: always pass absolute sources.
+        pyinstaller_cmd.extend(["--add-data", f"{os.path.abspath(src)}{sep}{dest}"])
+
     if os.path.isdir("public"):
-        pyinstaller_cmd.extend(["--add-data", f"public{sep}public"])
+        _add_data("public", "public")
     if os.path.isdir("resources"):
         if os.path.isdir(os.path.join("resources", "react")) and os.path.isdir(os.path.join("public", "build")):
             res_stage = os.path.join(build_root, "resources_stage")
             shutil.rmtree(res_stage, ignore_errors=True)
             shutil.copytree("resources", res_stage, ignore=shutil.ignore_patterns("react", "__pycache__"))
-            pyinstaller_cmd.extend(["--add-data", f"{res_stage}{sep}resources"])
+            _add_data(res_stage, "resources")
         else:
-            pyinstaller_cmd.extend(["--add-data", f"resources{sep}resources"])
+            _add_data("resources", "resources")
     if resolved_help_file and os.path.isfile(resolved_help_file):
         norm_help = os.path.normpath(resolved_help_file)
         res_root = os.path.normpath("resources") + os.sep
         if not norm_help.startswith(res_root):
             dest_dir = "." if os.path.isabs(resolved_help_file) else (os.path.dirname(norm_help) or ".")
-            pyinstaller_cmd.extend(["--add-data", f"{resolved_help_file}{sep}{dest_dir}"])
+            _add_data(resolved_help_file, dest_dir)
     # Project translations are JSON data, not Python modules: bundle them too
     # (otherwise the build silently falls back to the framework's locales).
     if os.path.isdir(os.path.join("app", "locales")):
-        pyinstaller_cmd.extend(["--add-data", f"{os.path.join('app', 'locales')}{sep}{os.path.join('app', 'locales')}"])
+        _add_data(os.path.join("app", "locales"), os.path.join("app", "locales"))
 
-    pyinstaller_cmd.append(bootstrap_file)
+    pyinstaller_cmd.append(os.path.abspath(bootstrap_file))
 
     typer.secho(f"📦 Compiling {app_name} with PyInstaller...", fg=typer.colors.CYAN)
     result = None

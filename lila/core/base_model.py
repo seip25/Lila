@@ -520,7 +520,7 @@ class BaseModel(Base):
             )
         with conn.transaction_sync() as session:
             query = session.query(cls)
-            if cls._delete_logic and hasattr(cls, cls._active_field):
+            if cls._delete_logic and hasattr(cls, cls._active_field) and not cls._has_active_filter(filters):
                 query = query.filter(getattr(cls, cls._active_field) == 1)
             for clause in cls._filter_clauses(filters):
                 query = query.filter(clause)

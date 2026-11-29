@@ -143,6 +143,14 @@ def _etag_matches(if_none_match: str, etag: str) -> bool:
 class LilaStaticFiles(StaticFiles):
     """StaticFiles with precompressed siblings and cached on-the-fly compression."""
 
+    async def check_config(self) -> None:
+        # Mounts such as /css, /fonts or /build are created with check_dir=False
+        # before the folder exists (lila css/react build): answer 404 until it
+        # does instead of raising RuntimeError (500) on every request.
+        if self.directory is not None and not os.path.exists(self.directory):
+            return
+        await super().check_config()
+
     def file_response(self, full_path, stat_result, scope, status_code: int = 200) -> Response:
         response = super().file_response(full_path, stat_result, scope, status_code)
         if response.status_code != 200 or not isinstance(response, FileResponse):

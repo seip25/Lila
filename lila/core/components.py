@@ -23,9 +23,10 @@ from __future__ import annotations
 
 import html
 import re
-from typing import Any, Dict, List, Optional, Tuple
+import weakref
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-from jinja2 import TemplateNotFound, pass_context
+from jinja2 import TemplateNotFound, meta, pass_context
 from jinja2.ext import Extension
 from markupsafe import Markup
 
@@ -58,8 +59,13 @@ _ATTR_RE = re.compile(
     re.DOTALL,
 )
 
-_HTML_ATTR_EXACT = frozenset({"class", "id", "style", "role", "target", "rel", "tabindex", "title", "hidden"})
+_HTML_ATTR_EXACT = frozenset({"class", "id", "style", "role", "target", "rel", "tabindex", "hidden"})
 _HTML_ATTR_PREFIXES = ("data-", "aria-", "hx-")
+# Names that are props when the component template uses them (``<x-card
+# title="...">``) and plain HTML attributes otherwise (``<x-button title="tip">``).
+_PROP_OR_ATTR = frozenset({"title"})
+_INTERP_RE = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
+_TEMPLATE_VARS: "weakref.WeakKeyDictionary[Any, Set[str]]" = weakref.WeakKeyDictionary()
 
 _INHERITED_CONTEXT_KEYS = (
     "request",
@@ -124,6 +130,28 @@ def _py_str(value: str) -> str:
     return repr(value)
 
 
+def _literal_expr(value: str) -> str:
+    """Jinja expression for a literal attribute value.
+
+    ``title="Hello {{ user.name }}"`` interpolates like any HTML attribute in a
+    Jinja template, compiled to ``('Hello ' ~ (user.name))``.
+    """
+    if "{{" not in value or "}}" not in value:
+        return _py_str(value)
+    parts: List[str] = []
+    pos = 0
+    for m in _INTERP_RE.finditer(value):
+        if m.start() > pos:
+            parts.append(_py_str(value[pos:m.start()]))
+        expr = m.group(1).strip()
+        if expr:
+            parts.append(f"({expr})")
+        pos = m.end()
+    if pos < len(value):
+        parts.append(_py_str(value[pos:]))
+    return "(" + (" ~ ".join(["''"] + parts)) + ")"
+
+
 def _parse_tag_attrs(raw_attrs: str) -> Tuple[str, str]:
     """Returns ``(props_dict_expr, extra_attrs_dict_expr)`` for Jinja evaluation."""
     props: List[str] = []
@@ -143,11 +171,11 @@ def _parse_tag_attrs(raw_attrs: str) -> Tuple[str, str]:
             key = raw_name[1:] if target is extra else prop_name
             target.append(f"{_py_str(key)}: ({expr})")
         elif _is_html_attr(raw_name):
-            val_expr = _py_str(raw_val) if has_val else "True"
+            val_expr = _literal_expr(raw_val) if has_val else "True"
             extra.append(f"{_py_str(raw_name)}: {val_expr}")
         else:
             prop_name = raw_name.replace("-", "_")
-            val_expr = _py_str(raw_val) if has_val else "True"
+            val_expr = _literal_expr(raw_val) if has_val else "True"
             props.append(f"{_py_str(prop_name)}: {val_expr}")
 
     return "{" + ", ".join(props) + "}", "{" + ", ".join(extra) + "}"
@@ -250,6 +278,27 @@ def _component_candidates(name: str) -> List[str]:
     return candidates
 
 
+def _template_variables(env: Any, tmpl: Any) -> Set[str]:
+    """Undeclared variables a component template reads (cached per template)."""
+    try:
+        cached = _TEMPLATE_VARS.get(tmpl)
+    except TypeError:
+        cached = None
+    if cached is not None:
+        return cached
+    names: Set[str] = set()
+    try:
+        source = env.loader.get_source(env, tmpl.name)[0]
+        names = set(meta.find_undeclared_variables(env.parse(source)))
+    except Exception:
+        names = set(_PROP_OR_ATTR)  # unknown: keep the v2.2.8 prop behaviour
+    try:
+        _TEMPLATE_VARS[tmpl] = names
+    except TypeError:
+        pass
+    return names
+
+
 @pass_context
 def render_component(
     ctx: Any,
@@ -271,14 +320,22 @@ def render_component(
     if tmpl is None:
         raise TemplateNotFound(f"Component '{name}' not found in components/ or lila/components/")
 
+    props = dict(props or {})
+    extra_attrs = dict(extra_attrs or {})
+    ambiguous = [k for k in props if k in _PROP_OR_ATTR]
+    if ambiguous:
+        used = _template_variables(env, tmpl)
+        for key in ambiguous:
+            if key not in used:
+                extra_attrs.setdefault(key, props.pop(key))
+
     comp_ctx: Dict[str, Any] = {}
     for key in _INHERITED_CONTEXT_KEYS:
         if key in ctx:
             comp_ctx[key] = ctx[key]
-    if props:
-        comp_ctx.update(props)
-    comp_ctx["props"] = dict(props or {})
-    comp_ctx["attrs"] = _Attrs(extra_attrs or {})
+    comp_ctx.update(props)
+    comp_ctx["props"] = dict(props)
+    comp_ctx["attrs"] = _Attrs(extra_attrs)
     comp_ctx["slot"] = Markup(caller()) if caller is not None else Markup("")
     comp_ctx["slots"] = {k: Markup(v) for k, v in (slots or {}).items()}
     return Markup(tmpl.render(comp_ctx))

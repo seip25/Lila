@@ -8,6 +8,7 @@
 - OpenAPI-friendly metadata and WebSocketHub integration
 """
 
+import base64
 import hashlib
 import inspect
 import asyncio
@@ -52,6 +53,50 @@ from lila.core.logger import Logger
 
 # v1-compatible SEO decorator (also available as lila.core.seo.seo).
 from lila.core.seo import seo, SEO_CONFIG  # noqa: E402
+
+
+# Headers recomputed per response (or per identity) are never replayed from
+# the route cache.
+_UNCACHED_HEADERS = frozenset({"set-cookie", "content-length", "content-encoding", "vary", "etag", "date"})
+
+
+def _snapshot_response(response: Response) -> dict:
+    """Serializable copy of a Response body + headers for the route cache.
+
+    The body is stored base64-encoded so binary payloads (images, PDFs,
+    CSV with a BOM...) survive any cache driver byte-for-byte.
+    """
+    body = response.body
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    headers = [
+        [k, v] for k, v in response.headers.items() if k.lower() not in _UNCACHED_HEADERS
+    ]
+    return {
+        "__lila_cached_response__": True,
+        "body_b64": base64.b64encode(bytes(body or b"")).decode("ascii"),
+        "status": response.status_code,
+        "headers": headers,
+        "media_type": response.media_type,
+    }
+
+
+def _restore_cached_response(cached: dict) -> Response:
+    if "body_b64" in cached:
+        content: Any = base64.b64decode(cached.get("body_b64") or "")
+    else:  # entries written by Lila 2.2.8
+        content = cached.get("body", b"")
+    response = Response(
+        content=content,
+        status_code=int(cached.get("status") or 200),
+        media_type=cached.get("media_type"),
+    )
+    for key, value in cached.get("headers") or []:
+        if key.lower() == "content-type":
+            response.headers["content-type"] = value
+        elif key.lower() not in _UNCACHED_HEADERS:
+            response.headers.append(key, value)
+    return response
 
 
 def _unwrap_annotation(annotation: Any) -> Any:
@@ -428,10 +473,7 @@ class Router:
                 cached = await Cache.get_async(cache_key)
                 if cached is not None:
                     if isinstance(cached, dict) and cached.get("__lila_cached_response__"):
-                        cached_res = Response(
-                            content=cached.get("body", b""),
-                            media_type=cached.get("media_type"),
-                        )
+                        cached_res = _restore_cached_response(cached)
                     elif isinstance(cached, (dict, list)):
                         cached_res = JSONResponse(cached)
                     elif isinstance(cached, str):
@@ -601,18 +643,7 @@ class Router:
                     and getattr(final_res, "body", None) is not None
                     and not final_res.headers.getlist("set-cookie")
                 ):
-                    body = final_res.body
-                    if isinstance(body, (bytes, bytearray)):
-                        body = bytes(body).decode("utf-8", errors="ignore")
-                    await Cache.set_async(
-                        cache_key,
-                        {
-                            "__lila_cached_response__": True,
-                            "body": body,
-                            "media_type": final_res.media_type,
-                        },
-                        ttl=cache,
-                    )
+                    await Cache.set_async(cache_key, _snapshot_response(final_res), ttl=cache)
 
             return final_res
 

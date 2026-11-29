@@ -1,4 +1,4 @@
-# Lila Framework v2.2.8 — Agent & Developer Reference
+# Lila Framework v2.2.9 — Agent & Developer Reference
 
 Lila is a lightweight full-stack Python web framework built on **Starlette**,
 **Pydantic v2**, **SQLAlchemy 2.0 Async** and **Jinja2**. It targets 1–2 worker
@@ -346,7 +346,7 @@ return render(
   when configured); browser `lilaSSE(url).on(event, fn)` or `data-sse`,
   `data-sse-event`, `data-sse-swap`, `data-sse-toast`.
 - `data-partial-target` sends `X-Lila-Partial: 1`; when `layout=None`, `render()` skips the outer layout and renders only the page fragment.
-- **JinjaX-style components (`lila.core.components`)**: built-in `<x-card>`, `<x-alert>`, `<x-badge>`, `<x-button>` (variants, `href`, `action`/`method`/`confirm`), `<x-form>` (`:model` or declarative `data-lila-form`), `<x-input>`, `<x-textarea>`, `<x-select>`, `<x-checkbox>`, `<x-datatable>`, `<x-carousel>`, `<x-pagination>`, `<x-modal>`, `<x-drawer>`, `<x-theme-toggle>`, `<x-spinner>`, `<x-skeleton>`, plus custom project components in `resources/html/components/*.jinja` (with `:prop="expr"`, `attrs.merge(...)`, `slot`, `slots.<name>`), or `{{ component("card", ...) }}`. Used by default in `lila auth` and `lila crud` Jinja templates.
+- **JinjaX-style components (`lila.core.components`)**: built-in `<x-card>`, `<x-alert>`, `<x-badge>`, `<x-button>` (variants, `href`, `action`/`method`/`confirm`), `<x-form>` (`:model` or declarative `data-lila-form`), `<x-input>`, `<x-textarea>`, `<x-select>`, `<x-checkbox>`, `<x-datatable>`, `<x-carousel>`, `<x-pagination>`, `<x-modal>`, `<x-drawer>`, `<x-theme-toggle>`, `<x-spinner>`, `<x-skeleton>`, plus custom project components in `resources/html/components/*.jinja` (with `:prop="expr"`, `attrs.merge(...)`, `slot`, `slots.<name>`), or `{{ component("card", ...) }}`. Literal values interpolate (`title="Hi {{ user.name }}"`, `data-id="{{ row.id }}"`); `title` is a prop when the component template reads `title` (`<x-card>`, `<x-modal>`, `<x-drawer>`) and an HTML attribute otherwise. Used by default in `lila auth` and `lila crud` Jinja templates.
 - **Flash messages (`lila.core.flash`)**: `request.flash("Saved", "success")` persists via signed `_lila_flash` cookie across redirects, is consumed into `{{ flashes }}` on the next `render()`, and auto-displays as toasts in `lila-client.js`.
 - **Desktop builds**: intermediate PyInstaller/icon/WiX artifacts live under `.lila/build/` (keeping the root clean); `lila desktop build --installer ...` defaults to `--onedir` and outputs only the final installer + `latest.json` into `dist/`. `DesktopBridge` also exposes `print_page()` and persists window geometry.
 - **Client-side React helpers**: `lila react routes` generates `resources/react/types/routes.ts` (`ROUTES` + `apiRoute()`), and `@lila` exposes `setApiBaseUrl()` / `getApiBaseUrl()` (`VITE_API_URL`) for standalone client builds (web, mobile, desktop) pointing at a Lila API server.
