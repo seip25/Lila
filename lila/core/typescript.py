@@ -240,6 +240,28 @@ _SKIP_ROUTE_PREFIXES = ("/_lila/", "/public", "/js")
 _PATH_PARAM_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)(?::[^}]+)?\}")
 
 
+def _unique_route_name(raw_name: str, path: str, methods: List[str], seen: set) -> str:
+    """Route key for ``ROUTES``; collisions get the path (then the method or a
+    counter) appended instead of being dropped.
+
+    ``Admin(models=[User, Product, Order])`` registers ``api_list`` once per
+    model: they become ``api_list``, ``api_list.admin_api_products``,
+    ``api_list.admin_api_orders``.
+    """
+    if raw_name not in seen:
+        return raw_name
+    slug = re.sub(r"\{[^}]*\}", "", path)
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", slug).strip("_") or "root"
+    candidates = [f"{raw_name}.{slug}", f"{raw_name}.{slug}.{methods[0].lower()}"]
+    for candidate in candidates:
+        if candidate not in seen:
+            return candidate
+    n = 2
+    while f"{candidates[-1]}_{n}" in seen:
+        n += 1
+    return f"{candidates[-1]}_{n}"
+
+
 def discover_routes(app_obj: Any = None) -> List[Dict[str, Any]]:
     """Collects application routes for pure client-side TypeScript route helpers."""
     if app_obj is None:
@@ -263,11 +285,7 @@ def discover_routes(app_obj: Any = None) -> List[Dict[str, Any]]:
             continue
         raw_name = getattr(route, "name", None) or path.strip("/").replace("/", ".").replace("{", "").replace("}", "") or "home"
         params = _PATH_PARAM_RE.findall(path)
-        key = raw_name
-        if key in seen:
-            key = f"{methods[0].lower()}.{raw_name}"
-        if key in seen:
-            continue
+        key = _unique_route_name(raw_name, path, methods, seen)
         seen.add(key)
         items.append({"name": key, "path": path, "methods": methods, "params": params})
     return items

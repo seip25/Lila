@@ -8,7 +8,7 @@ from lila.core.auth import PasswordHasher
 from lila.core.cache import Cache
 from lila.core.logger import Logger
 from app.models.user import User
-from lila.core.middleware import session_active, csrf
+from lila.core.middleware import session_active
 from pydantic import BaseModel, Field
 from app.connections import connection
 
@@ -29,8 +29,7 @@ async def register_page(request: Request):
     return render(request=request, template="auth/register", csrf=True, title="register")
 
 
-@router.post("/register", model=RegisterModel)
-@csrf
+@router.post("/register", model=RegisterModel, csrf=True)
 async def register(request: Request):
     input_data = request.state.data
     email = str(input_data.email).strip().lower()

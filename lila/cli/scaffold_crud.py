@@ -70,6 +70,21 @@ def get_model_column_types(model_class) -> dict:
         pass
     return types
 
+def get_required_columns(model_class) -> set:
+    """Columns the client must send: NOT NULL, no default/server default, not the PK."""
+    required = set()
+    try:
+        for col in model_class.__table__.columns:
+            if col.primary_key or col.nullable:
+                continue
+            if col.default is not None or col.server_default is not None:
+                continue
+            required.add(col.name)
+    except Exception:
+        pass
+    return required
+
+
 SENSITIVE_FIELDS = {"password", "token", "hash"}
 AUTO_FIELDS = {"id", "created_at", "updated_at", "active"}
 
@@ -130,8 +145,10 @@ def generate_api_route_file(
     column_types: Optional[dict] = None,
     private: Optional[set] = None,
     auth: bool = False,
+    required: Optional[set] = None,
 ) -> str:
     sensitive_fields = set(private or ()) | SENSITIVE_FIELDS
+    required = set(required or ())
     display_columns = [col for col in columns if col not in sensitive_fields]
     column_types = column_types or {}
     type_names = {int: "int", float: "float", bool: "bool", str: "str", bytes: "str"}
@@ -143,7 +160,10 @@ def generate_api_route_file(
             continue
         py_type = type_names.get(column_types.get(col), "str")
         if col not in AUTO_FIELDS:
-            create_fields.append(f'    {col}: Optional[{py_type}] = None')
+            if col in required:
+                create_fields.append(f'    {col}: {py_type}')
+            else:
+                create_fields.append(f'    {col}: Optional[{py_type}] = None')
             update_fields.append(f'    {col}: Optional[{py_type}] = None')
         elif col == "active":
             create_fields.append('    active: int = 1')
@@ -218,9 +238,9 @@ async def get_{route_name}_by_id(request: Request, id: int):
 
 
 @router.post("/{route_name}", model={model_name}Create, csrf=True{auth_arg})
-async def create_{route_name}(request: Request, data: {model_name}Create = None):
+async def create_{route_name}(request: Request, data: {model_name}Create):
     """Create a new {model_name} record"""
-    input_data = data.model_dump(exclude_none=True) if data else request.state.data.model_dump(exclude_none=True)
+    input_data = data.model_dump(exclude_none=True)
     try:
         new_item = await {model_name}.insert_async(**input_data)
         return JSONResponse({{"success": True, "message": "Created", "id": new_item.get("id")}}, status_code=201)
@@ -230,9 +250,11 @@ async def create_{route_name}(request: Request, data: {model_name}Create = None)
 
 
 @router.put("/{route_name}/{{id:int}}", model={model_name}Update, csrf=True{auth_arg})
-async def update_{route_name}(request: Request, id: int, data: {model_name}Update = None):
+async def update_{route_name}(request: Request, id: int, data: {model_name}Update):
     """Update an existing {model_name}"""
-    input_data = data.model_dump(exclude_unset=True, exclude_none=True) if data else request.state.data.model_dump(exclude_unset=True, exclude_none=True)
+    input_data = data.model_dump(exclude_unset=True, exclude_none=True)
+    if not input_data:
+        return JSONResponse({{"success": False, "message": "Nothing to update"}}, status_code=422)
     try:
         success = await {model_name}.update_async(id, **input_data)
         if not success:
@@ -393,7 +415,8 @@ export default function {model_name}Crud({{ api, title }}: {{ api: string; title
 '''
 
 
-def generate_html_template(model_name: str, route_name: str, columns: list) -> str:
+def generate_html_template(model_name: str, route_name: str, columns: list, required: Optional[set] = None) -> str:
+    required = set(required or ())
     sensitive_fields = {"password", "token", "hash", "active"}
     display_columns = [col for col in columns if col not in sensitive_fields]
 
@@ -407,7 +430,8 @@ def generate_html_template(model_name: str, route_name: str, columns: list) -> s
             continue
         field_type = "text"
         form_fields.append(
-            f'        <x-input name="{col}" id="field_{col}" type="{field_type}" label="{col.capitalize()}" />'
+            f'        <x-input name="{col}" id="field_{col}" type="{field_type}" label="{col.capitalize()}"'
+            f'{" required" if col in required else ""} />'
         )
     form_fields_html = "\n".join(form_fields)
 
@@ -608,7 +632,10 @@ def generate(
     api_dir.mkdir(parents=True, exist_ok=True)
     _write_with_backup(
         api_dir / f"{route_name}.py",
-        generate_api_route_file(model_name, route_name, table_name, columns, column_types, private=private, auth=auth),
+        generate_api_route_file(
+            model_name, route_name, table_name, columns, column_types,
+            private=private, auth=auth, required=get_required_columns(model_class),
+        ),
     )
 
     if react:
@@ -627,7 +654,7 @@ def generate(
         tmpl_dir = Path(f"resources/html/{route_name}")
         tmpl_dir.mkdir(parents=True, exist_ok=True)
         _write_with_backup(
-            tmpl_dir / "index.jinja", generate_html_template(model_name, route_name, columns)
+            tmpl_dir / "index.jinja", generate_html_template(model_name, route_name, columns, required=get_required_columns(model_class))
         )
     if not auth:
         typer.secho(

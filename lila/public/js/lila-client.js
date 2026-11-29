@@ -1233,9 +1233,13 @@ if (typeof window !== "undefined" && !window.__LILA_UTILS_BOUND__) {
     const pwd = t.closest("[data-password-toggle]");
     if (pwd) {
       e.preventDefault();
-      lilaTargets(pwd.getAttribute("data-password-toggle")).forEach((input) => {
+      // Without a selector, toggle the password input next to the button.
+      const sibling = pwd.parentElement && pwd.parentElement.querySelector("input[type='password'], input[data-password-visible]");
+      lilaTargets(pwd.getAttribute("data-password-toggle"), sibling).forEach((input) => {
         const show = input.type === "password";
         input.type = show ? "text" : "password";
+        if (show) input.setAttribute("data-password-visible", "");
+        else input.removeAttribute("data-password-visible");
         pwd.setAttribute("aria-pressed", String(show));
         const label = pwd.getAttribute(show ? "data-hide-text" : "data-show-text");
         if (label) pwd.textContent = label;

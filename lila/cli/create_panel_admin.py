@@ -95,7 +95,13 @@ def enable_react_admin() -> None:
             "return admin_routes(models=models, router=router, default_route=default_route, react=react)",
         )
         if updated != text:
-            shutil.copy2(index, str(index) + ".bak")
+            pristine = Path(os.path.dirname(__file__)).parent / "app" / "routes" / "admin" / "index.py"
+            try:
+                untouched = pristine.read_text(encoding="utf-8") == text
+            except OSError:
+                untouched = False
+            if not untouched:  # a fresh scaffold needs no backup
+                shutil.copy2(index, str(index) + ".bak")
             index.write_text(updated, encoding="utf-8")
             typer.echo("  ~ app/routes/admin/index.py: Admin(..., react=True)")
         elif "react=True" not in text:

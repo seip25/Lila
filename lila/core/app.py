@@ -560,7 +560,20 @@ class App(Starlette):
             os.path.join(self._package_public, "favicon.ico"),
         )
         if target:
-            return FileResponse(target, media_type="image/x-icon", headers={"Cache-Control": "public, max-age=86400"})
+            response = FileResponse(
+                target,
+                media_type="image/x-icon",
+                headers={"Cache-Control": "public, max-age=86400"},
+                stat_result=os.stat(target),
+            )
+            etag = response.headers.get("etag", "")
+            if etag:
+                tag = etag.strip().removeprefix("W/").strip('"')
+                sent = request.headers.get("if-none-match", "")
+                candidates = {c.strip().removeprefix("W/").strip('"').removesuffix("-gzip") for c in sent.split(",") if c.strip()}
+                if sent.strip() == "*" or tag in candidates:
+                    return Response(status_code=304, headers={"etag": etag, "Cache-Control": "public, max-age=86400"})
+            return response
         return Response(status_code=404)
 
     async def _sitemap_endpoint(self, request):

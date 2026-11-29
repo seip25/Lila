@@ -5,6 +5,23 @@ All notable changes to Lila Framework. The format follows
 
 ## [Unreleased]
 
+## [2.2.9] — 2026-11-28
+
+### Fixed
+
+- **Desktop builds (`lila desktop build`)**: every `--add-data` source (`public`, `resources`, the staged resources, `app/locales`, the help file), `--icon`, `--paths` and the bootstrap script are passed as absolute paths. Since 2.2.7 the spec lives in `.lila/build/spec/` and PyInstaller resolved the relative sources against it, so every build failed with `Unable to find '.lila/build/spec/public'`.
+- **`<x-*>` components (`lila.core.components`)**: `title="..."` reaches the component as a prop when its template reads `title` (`<x-card>`, `<x-modal>`, `<x-drawer>` rendered an empty heading and a tooltip on the whole element) and stays an HTML attribute otherwise (`<x-button title="tip">`). Literal props and attributes now interpolate Jinja like plain HTML attributes (`title="Hi {{ user.name }}"`, `data-id="{{ row.id }}"`).
+- **`<x-input password-toggle>`**: the 👁 button works; `data-password-toggle` without a selector now toggles the password input next to it (`lila-client.js`).
+- **`<x-form class="space-y-6">`** no longer adds the default `space-y-4` next to the caller's spacing.
+- **Route cache (`cache=N`)**: cached `Response` objects keep their exact bytes (stored base64; binary bodies were decoded as UTF-8 and lost bytes), status and headers (`Content-Disposition`, `Cache-Control`, custom headers). Entries written by 2.2.8 are still read.
+- **Soft-delete filters on sync connections (`BaseModel.get_all`)**: explicit `active=0` / `active__in=[...]` filters are honoured again instead of being combined with `active=1` (regression from 2.2.8).
+- **`lila react routes`**: colliding route names are suffixed with the path (`api_list.admin_api_orders`) instead of being silently dropped from `ROUTES` from the third collision on (e.g. `Admin(models=[User, Product, Order])`). The 2.2.8 `get.api_list` keys are renamed.
+- **`lila crud` APIs**: the request body is required, so `POST {}` returns 422 instead of a 500 (`AttributeError` on `request.state.data`); NOT NULL columns without default are required fields in `<Model>Create` and `required` inputs in the Jinja form; `PUT {}` answers 422 `Nothing to update`.
+- **Static mounts (`LilaStaticFiles`)**: `/css/*`, `/fonts/*` and `/build/*` answer 404 instead of a 500 `RuntimeError` while the folder does not exist yet (React/desktop templates).
+- **`lila auth` scaffold**: `login`, `register`, `profile` and `delete-account` use route-level `csrf=True`, so requests without a token get 403 before body validation instead of a 422 with validation details.
+- **`/favicon.ico`** answers `304 Not Modified` to a matching `If-None-Match`.
+- **`lila init --template full`** no longer leaves `app/routes/admin/index.py.bak` in a fresh project.
+
 ## [2.2.8] — 2026-11-28
 
 ### Added

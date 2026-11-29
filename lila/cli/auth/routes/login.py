@@ -9,7 +9,7 @@ from lila.core.auth import PasswordHasher
 from lila.core.cache import Cache
 from lila.core.logger import Logger
 from app.models.user import User
-from lila.core.middleware import session_active, csrf
+from lila.core.middleware import session_active
 from pydantic import BaseModel, Field
 from app.connections import connection
 import traceback
@@ -37,8 +37,7 @@ async def login_page(request: Request):
     return render(request=request, template="auth/login", csrf=True, title="sign_in")
 
 
-@router.post("/login", model=LoginModel)
-@csrf
+@router.post("/login", model=LoginModel, csrf=True)
 async def login(request: Request):
     from app.models.auth import LoginAttempt
 

@@ -5,7 +5,7 @@ from lila.core.templates import render
 from lila.core.session import Session
 from lila.core.translate import Translate
 from lila.core.auth import PasswordHasher
-from lila.core.middleware import login_required, csrf
+from lila.core.middleware import login_required
 from lila.core.logger import Logger
 from app.models.user import User
 from pydantic import BaseModel, Field
@@ -30,8 +30,7 @@ async def profile_page(request: Request):
     return render(request=request, template="authenticated/profile", context=context, csrf=True, title="profile", robots="noindex")
 
 
-@router.post("/profile", model=UpdateProfileModel)
-@csrf
+@router.post("/profile", model=UpdateProfileModel, csrf=True)
 async def update_profile(request: Request):
     input_data = request.state.data
     session_data = await Session.get(request, "auth")
@@ -68,8 +67,7 @@ async def update_profile(request: Request):
         return JSONResponse({"success": False, "msg": "Profile update unavailable"}, status_code=500)
 
 
-@router.post("/delete-account", model=DeleteAccountModel)
-@csrf
+@router.post("/delete-account", model=DeleteAccountModel, csrf=True)
 async def delete_account(request: Request):
     input_data = request.state.data
     session_data = await Session.get(request, "auth")
