@@ -67,6 +67,7 @@ def csrf_headers(client) -> Dict[str, str]:
 @asynccontextmanager
 async def temp_database(*models, connection_attr: str = "_connection"):
     """Throwaway SQLite database; the given models use it inside the block."""
+    from lila.core.cache import Cache
     from lila.core.database import Database
 
     folder = tempfile.mkdtemp(prefix="lila-test-")
@@ -75,6 +76,7 @@ async def temp_database(*models, connection_attr: str = "_connection"):
     previous = {model: model.__dict__.get(connection_attr) for model in models}
     for model in models:
         setattr(model, connection_attr, db)
+    Cache.delete("model:*")
     try:
         tables = [m.__table__ for m in models] or None
         from lila.core.database import Base
@@ -83,6 +85,7 @@ async def temp_database(*models, connection_attr: str = "_connection"):
             await conn.run_sync(lambda sc: Base.metadata.create_all(sc, tables=tables))
         yield db
     finally:
+        Cache.delete("model:*")
         for model, value in previous.items():
             if value is None:
                 try:

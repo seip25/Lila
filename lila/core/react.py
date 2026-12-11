@@ -181,6 +181,9 @@ def react_render(
     csrf_token = CSRF.generate(request)
     lang = ctx.get("lang") or "en"
 
+    from lila.core.flash import get_flashes
+
+    flashes = get_flashes(request, consume=True)
     path = request.url.path
     if request.url.query:
         path = f"{path}?{request.url.query}"
@@ -192,6 +195,8 @@ def react_render(
         "csrf": csrf_token,
         **desktop_mod.client_info(),
     }
+    if flashes:
+        page["flashes"] = flashes
     if spa:
         page["spa"] = spa
     if translations:
@@ -227,6 +232,7 @@ def react_render(
     ctx.update({
         "page_meta": page_meta,
         "csrf_token": csrf_token,
+        "flashes": flashes,
         "lila_skip_tailwind": not tailwind,
         "vite_tags": Markup(vite_tags),
         "react_page": script_json(page),

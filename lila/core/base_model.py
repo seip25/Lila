@@ -5,8 +5,11 @@ partial-column serialization that never triggers lazy-load errors.
 """
 
 import asyncio
-from typing import Optional, List, Dict, Any, Callable
-from sqlalchemy import select, update, delete, func
+import base64
+import inspect
+import json
+from typing import Optional, List, Dict, Any, Callable, Sequence
+from sqlalchemy import select, update, delete, func, insert as sa_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lila.core.config import ENV_CONFIG
@@ -88,6 +91,60 @@ class BaseModel(Base):
     _connection: Any = None
     # Columns that must never appear in to_dict()/JSON/session payloads.
     __private_fields__: tuple = ()
+    _hooks: Dict[str, List[Callable]] = {}
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        cls._hooks = {}
+
+    @classmethod
+    def on(cls, event_name: str, callback: Optional[Callable] = None):
+        """Registers a lifecycle hook on this model.
+
+        Events: ``before_insert``, ``after_insert``, ``before_update``,
+        ``after_update``, ``before_delete``, ``after_delete``.
+        """
+        valid = {
+            "before_insert", "after_insert",
+            "before_update", "after_update",
+            "before_delete", "after_delete",
+        }
+        if event_name not in valid:
+            raise ValueError(f"Unknown model hook '{event_name}'. Expected one of: {', '.join(sorted(valid))}")
+
+        def _register(fn: Callable) -> Callable:
+            cls._hooks.setdefault(event_name, []).append(fn)
+            return fn
+
+        return _register(callback) if callback is not None else _register
+
+    @classmethod
+    async def _emit_hook_async(cls, event_name: str, *args: Any) -> Any:
+        hooks = cls._hooks.get(event_name)
+        if not hooks:
+            return args[0] if len(args) == 1 else None
+        current = args[0] if args else None
+        for fn in list(hooks):
+            res = fn(*args) if len(args) != 1 else fn(current)
+            if inspect.isawaitable(res):
+                res = await res
+            if res is not None and len(args) == 1:
+                current = res
+        return current
+
+    @classmethod
+    def _emit_hook_sync(cls, event_name: str, *args: Any) -> Any:
+        hooks = cls._hooks.get(event_name)
+        if not hooks:
+            return args[0] if len(args) == 1 else None
+        current = args[0] if args else None
+        for fn in list(hooks):
+            res = fn(*args) if len(args) != 1 else fn(current)
+            if inspect.isawaitable(res):
+                raise RuntimeError(f"Async hook '{event_name}' on {cls.__name__} cannot run in sync CRUD.")
+            if res is not None and len(args) == 1:
+                current = res
+        return current
 
     @classmethod
     def get_connection(cls):
@@ -246,8 +303,13 @@ class BaseModel(Base):
         private = set(getattr(cls, "__private_fields__", ()) or ())
         if target_select:
             cols = cls._select_columns(target_select)
-            return [cls.__table__.columns[c.key] if hasattr(c, "key") and c.key in cls.__table__.columns else c
-                    for c in cols if getattr(c, "key", None) not in private]
+            selected = [
+                cls.__table__.columns[c.key] if hasattr(c, "key") and c.key in cls.__table__.columns else c
+                for c in cols if getattr(c, "key", None) not in private
+            ]
+            if not selected:
+                raise ValueError(f"No readable columns selected for {cls.__name__} (private columns excluded).")
+            return selected
         return [c for c in cls.__table__.columns if c.name not in private]
 
     @classmethod
@@ -351,11 +413,48 @@ class BaseModel(Base):
 
         async def _fetch():
             stmt = cls._read_stmt(target_select, filters, order_by, desc, search, search_fields).offset(offset).limit(limit)
-            async with conn.transaction() as session:
+            async with conn.get_session() as session:
                 result = await session.execute(stmt)
                 return [dict(row) for row in result.mappings().all()]
 
         return await run_deduplicated(cache_key, _fetch)
+
+    @classmethod
+    async def first_async(
+        cls,
+        select: Optional[str] = None,
+        order_by: Optional[str] = None,
+        desc: bool = False,
+        search: Optional[str] = None,
+        search_fields: Optional[List[str]] = None,
+        **filters,
+    ) -> Optional[Dict[str, Any]]:
+        """Returns the first matching row as a dict, or ``None``."""
+        rows = await cls.get_all_async(
+            select=select,
+            limit=1,
+            offset=0,
+            order_by=order_by,
+            desc=desc,
+            search=search,
+            search_fields=search_fields,
+            **filters,
+        )
+        return rows[0] if rows else None
+
+    @classmethod
+    async def exists_async(cls, **filters) -> bool:
+        """Returns ``True`` if at least one active row matches ``filters``."""
+        conn = cls.get_connection()
+        pk_col = getattr(cls, cls._primary_key)
+        stmt = select(pk_col).limit(1)
+        if cls._delete_logic and hasattr(cls, cls._active_field) and not cls._has_active_filter(filters):
+            stmt = stmt.where(getattr(cls, cls._active_field) == 1)
+        for clause in cls._filter_clauses(filters):
+            stmt = stmt.where(clause)
+        async with conn.get_session() as session:
+            result = await session.execute(stmt)
+            return result.first() is not None
 
     @classmethod
     async def paginate_async(
@@ -406,6 +505,65 @@ class BaseModel(Base):
         }
 
     @classmethod
+    async def cursor_paginate_async(
+        cls,
+        cursor: Optional[str] = None,
+        limit: int = 20,
+        order_by: Optional[str] = None,
+        desc: bool = False,
+        select: Optional[str] = None,
+        max_limit: int = 100,
+        search: Optional[str] = None,
+        search_fields: Optional[List[str]] = None,
+        **filters,
+    ) -> Dict[str, Any]:
+        """Keyset/cursor pagination without OFFSET drift on large tables.
+
+        Returns ``{"items": [...], "next_cursor": str | None, "has_next": bool, "limit": int}``.
+        """
+        try:
+            safe_limit = max(1, min(int(limit), int(max_limit)))
+        except (TypeError, ValueError):
+            safe_limit = 20
+
+        order_field = order_by or cls._primary_key
+        order_col = cls._column(order_field)
+        if order_col is None:
+            raise ValueError(f"Unknown order_by column for {cls.__name__}: {order_field}")
+
+        cursor_val = None
+        if cursor:
+            try:
+                padded = cursor + "=" * (-len(cursor) % 4)
+                decoded = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+                cursor_val = decoded.get("v")
+            except Exception as exc:
+                raise ValueError("Invalid pagination cursor") from exc
+
+        conn = cls.get_connection()
+        stmt = cls._read_stmt(select, filters, order_field, desc, search, search_fields)
+        if cursor_val is not None:
+            stmt = stmt.where(order_col < cursor_val if desc else order_col > cursor_val)
+        stmt = stmt.limit(safe_limit + 1)
+
+        async with conn.get_session() as session:
+            result = await session.execute(stmt)
+            rows = [dict(r) for r in result.mappings().all()]
+
+        has_next = len(rows) > safe_limit
+        items = rows[:safe_limit]
+        next_cursor = None
+        if has_next and items and order_field in items[-1]:
+            raw = json.dumps({"v": items[-1][order_field]}, default=str).encode("utf-8")
+            next_cursor = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+        return {
+            "items": items,
+            "next_cursor": next_cursor,
+            "has_next": has_next,
+            "limit": safe_limit,
+        }
+
+    @classmethod
     async def get_by_id_async(
         cls,
         id_val: Any,
@@ -420,7 +578,7 @@ class BaseModel(Base):
         async def _fetch():
             pk_col = getattr(cls, cls._primary_key)
             stmt = cls._read_stmt(target_select, include_deleted=include_deleted).where(pk_col == id_val).limit(1)
-            async with conn.transaction() as session:
+            async with conn.get_session() as session:
                 result = await session.execute(stmt)
                 row = result.mappings().first()
                 return dict(row) if row else None
@@ -430,13 +588,71 @@ class BaseModel(Base):
     @classmethod
     async def insert_async(cls, instance: Optional[Any] = None, **values) -> Dict[str, Any]:
         conn = cls.get_connection()
+        if instance is None and cls._hooks.get("before_insert"):
+            mutated = await cls._emit_hook_async("before_insert", dict(values))
+            if isinstance(mutated, dict):
+                values = mutated
+        elif instance is not None and cls._hooks.get("before_insert"):
+            await cls._emit_hook_async("before_insert", instance)
         async with cls._write(conn) as session:
             record = instance if instance is not None else cls(**values)
             session.add(record)
             await session.flush()
             data = record.to_dict()
         await cls.invalidate_cache_async()
+        if cls._hooks.get("after_insert"):
+            await cls._emit_hook_async("after_insert", data)
         return data
+
+    @classmethod
+    async def bulk_insert_async(cls, rows: Sequence[Dict[str, Any]]) -> int:
+        """Inserts multiple rows in a single transaction and invalidates model cache."""
+        items = [dict(r) for r in rows if isinstance(r, dict)]
+        if not items:
+            return 0
+        if cls._hooks.get("before_insert"):
+            processed = []
+            for item in items:
+                mutated = await cls._emit_hook_async("before_insert", item)
+                processed.append(mutated if isinstance(mutated, dict) else item)
+            items = processed
+        conn = cls.get_connection()
+        async with cls._write(conn) as session:
+            result = await session.execute(sa_insert(cls.__table__), items)
+            count = result.rowcount if result.rowcount and result.rowcount > 0 else len(items)
+        await cls.invalidate_cache_async()
+        if cls._hooks.get("after_insert"):
+            for item in items:
+                await cls._emit_hook_async("after_insert", item)
+        return count
+
+    @classmethod
+    async def bulk_update_async(cls, updates: Sequence[Dict[str, Any]]) -> int:
+        """Updates multiple rows in one transaction. Each dict must include the primary key."""
+        pk_name = cls._primary_key
+        valid_cols = set(cls.__table__.columns.keys())
+        updated_count = 0
+        if not updates:
+            return 0
+        conn = cls.get_connection()
+        async with cls._write(conn) as session:
+            for item in updates:
+                if not isinstance(item, dict) or pk_name not in item:
+                    continue
+                row_id = item[pk_name]
+                payload = {k: v for k, v in item.items() if k != pk_name and k in valid_cols}
+                if not payload:
+                    continue
+                if cls._hooks.get("before_update"):
+                    await cls._emit_hook_async("before_update", row_id, payload)
+                res = await session.execute(cls._update_stmt(row_id, payload))
+                if res.rowcount > 0:
+                    updated_count += res.rowcount
+                    if cls._hooks.get("after_update"):
+                        await cls._emit_hook_async("after_update", row_id, payload)
+        if updated_count > 0:
+            await cls.invalidate_cache_async()
+        return updated_count
 
     @classmethod
     async def update_async(
@@ -448,33 +664,48 @@ class BaseModel(Base):
         if not payload:
             return False
 
+        if cls._hooks.get("before_update"):
+            await cls._emit_hook_async("before_update", id_val, payload)
+
         async with cls._write(conn) as session:
             stmt = cls._update_stmt(id_val, payload)
             result = await session.execute(stmt)
             updated = result.rowcount > 0
 
         await cls.invalidate_cache_async()
+        if updated and cls._hooks.get("after_update"):
+            await cls._emit_hook_async("after_update", id_val, payload)
         return updated
 
     @classmethod
     async def delete_async(cls, id_val: Any) -> bool:
         conn = cls.get_connection()
+        if cls._hooks.get("before_delete"):
+            await cls._emit_hook_async("before_delete", id_val)
         async with cls._write(conn) as session:
             pk_col = getattr(cls, cls._primary_key)
             if cls._delete_logic and hasattr(cls, cls._active_field):
-                stmt = update(cls).where(pk_col == id_val).values({getattr(cls, cls._active_field): 0})
+                active_col = getattr(cls, cls._active_field)
+                stmt = (
+                    update(cls)
+                    .where(pk_col == id_val)
+                    .where(active_col == 1)
+                    .values({active_col: 0})
+                )
             else:
                 stmt = delete(cls).where(pk_col == id_val)
             result = await session.execute(stmt)
             deleted = result.rowcount > 0
 
         await cls.invalidate_cache_async()
+        if deleted and cls._hooks.get("after_delete"):
+            await cls._emit_hook_async("after_delete", id_val)
         return deleted
 
     @classmethod
     async def count_async(cls, search: Optional[str] = None, search_fields: Optional[List[str]] = None, **filters) -> int:
         conn = cls.get_connection()
-        async with conn.transaction() as session:
+        async with conn.get_session() as session:
             pk_col = getattr(cls, cls._primary_key)
             stmt = select(func.count(pk_col))
             if cls._delete_logic and hasattr(cls, cls._active_field) and not cls._has_active_filter(filters):
@@ -504,56 +735,60 @@ class BaseModel(Base):
         offset: int = 0,
         order_by: Optional[str] = None,
         desc: bool = False,
+        search: Optional[str] = None,
+        search_fields: Optional[List[str]] = None,
         **filters,
     ) -> list:
         conn = cls.get_connection()
+        target_select = select_cols or select
         if conn.is_async:
             return cls._run_sync(
                 cls.get_all_async(
-                    select_cols=select_cols or select,
+                    select_cols=target_select,
                     limit=limit,
                     offset=offset,
                     order_by=order_by,
                     desc=desc,
+                    search=search,
+                    search_fields=search_fields,
                     **filters,
                 )
             )
-        with conn.transaction_sync() as session:
-            query = session.query(cls)
-            if cls._delete_logic and hasattr(cls, cls._active_field) and not cls._has_active_filter(filters):
-                query = query.filter(getattr(cls, cls._active_field) == 1)
-            for clause in cls._filter_clauses(filters):
-                query = query.filter(clause)
-            order_col = cls._column(order_by) if order_by else None
-            if order_col is not None:
-                query = query.order_by(order_col.desc() if desc else order_col.asc())
-            rows = query.offset(offset).limit(limit).all()
-            return [row.to_dict() for row in rows]
+        stmt = cls._read_stmt(target_select, filters, order_by, desc, search, search_fields).offset(offset).limit(limit)
+        with conn.get_session() as session:
+            result = session.execute(stmt)
+            return [dict(row) for row in result.mappings().all()]
 
     @classmethod
-    def get_by_id(cls, id_val: Any) -> Optional[dict]:
+    def get_by_id(cls, id_val: Any, select: Optional[str] = None, include_deleted: bool = False) -> Optional[dict]:
         conn = cls.get_connection()
         if conn.is_async:
-            return cls._run_sync(cls.get_by_id_async(id_val))
-        with conn.transaction_sync() as session:
-            pk_col = getattr(cls, cls._primary_key)
-            query = session.query(cls).filter(pk_col == id_val)
-            if cls._delete_logic and hasattr(cls, cls._active_field):
-                query = query.filter(getattr(cls, cls._active_field) == 1)
-            row = query.first()
-            return row.to_dict() if row else None
+            return cls._run_sync(cls.get_by_id_async(id_val, select=select, include_deleted=include_deleted))
+        pk_col = getattr(cls, cls._primary_key)
+        stmt = cls._read_stmt(select, include_deleted=include_deleted).where(pk_col == id_val).limit(1)
+        with conn.get_session() as session:
+            row = session.execute(stmt).mappings().first()
+            return dict(row) if row else None
 
     @classmethod
     def insert(cls, instance: Optional[Any] = None, **values) -> dict:
         conn = cls.get_connection()
         if conn.is_async:
             return cls._run_sync(cls.insert_async(instance, **values))
+        if instance is None and cls._hooks.get("before_insert"):
+            mutated = cls._emit_hook_sync("before_insert", dict(values))
+            if isinstance(mutated, dict):
+                values = mutated
+        elif instance is not None and cls._hooks.get("before_insert"):
+            cls._emit_hook_sync("before_insert", instance)
         with conn.transaction_sync() as session:
             record = instance if instance is not None else cls(**values)
             session.add(record)
             session.flush()
             data = record.to_dict()
         cls.invalidate_cache()
+        if cls._hooks.get("after_insert"):
+            cls._emit_hook_sync("after_insert", data)
         return data
 
     @classmethod
@@ -565,11 +800,15 @@ class BaseModel(Base):
         payload.update(kwargs)
         if not payload:
             return False
+        if cls._hooks.get("before_update"):
+            cls._emit_hook_sync("before_update", id_val, payload)
         with conn.transaction_sync() as session:
             stmt = cls._update_stmt(id_val, payload)
             res = session.execute(stmt)
             ok = res.rowcount > 0
         cls.invalidate_cache()
+        if ok and cls._hooks.get("after_update"):
+            cls._emit_hook_sync("after_update", id_val, payload)
         return ok
 
     @classmethod
@@ -577,13 +816,23 @@ class BaseModel(Base):
         conn = cls.get_connection()
         if conn.is_async:
             return cls._run_sync(cls.delete_async(id_val))
+        if cls._hooks.get("before_delete"):
+            cls._emit_hook_sync("before_delete", id_val)
         with conn.transaction_sync() as session:
             pk_col = getattr(cls, cls._primary_key)
             if cls._delete_logic and hasattr(cls, cls._active_field):
-                stmt = update(cls).where(pk_col == id_val).values({getattr(cls, cls._active_field): 0})
+                active_col = getattr(cls, cls._active_field)
+                stmt = (
+                    update(cls)
+                    .where(pk_col == id_val)
+                    .where(active_col == 1)
+                    .values({active_col: 0})
+                )
             else:
                 stmt = delete(cls).where(pk_col == id_val)
             res = session.execute(stmt)
             ok = res.rowcount > 0
         cls.invalidate_cache()
+        if ok and cls._hooks.get("after_delete"):
+            cls._emit_hook_sync("after_delete", id_val)
         return ok

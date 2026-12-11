@@ -310,7 +310,7 @@ def bundled_js_response(request, path: str, debug: bool) -> Response:
     tag = f'W/"{etag}{"-" + encoding if encoding else ""}"'
     cache_control = "no-cache" if debug else "public, max-age=3600"
     headers = {"etag": tag, "cache-control": cache_control, "vary": "Accept-Encoding"}
-    if request.headers.get("if-none-match") == tag:
+    if _etag_matches(request.headers.get("if-none-match", ""), tag):
         return Response(status_code=304, headers=headers)
     if encoding:
         body = cached_compress((path, etag), lambda: body, encoding)

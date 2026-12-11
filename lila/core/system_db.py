@@ -29,6 +29,18 @@ def system_db_path(name: str = "lila_system") -> str:
     return os.path.join(folder, f"{name}.db")
 
 
+def _ensure_schema(conn: sqlite3.Connection, path: str, schema: str) -> None:
+    if not schema:
+        return
+    key = f"{path}:{hash(schema)}"
+    if _initialized.get(key):
+        return
+    with _init_lock:
+        if not _initialized.get(key):
+            conn.executescript(schema)
+            _initialized[key] = True
+
+
 def connect(name: str = "lila_system", schema: str = "") -> sqlite3.Connection:
     """Thread-local connection to a framework SQLite file (created on demand)."""
     path = system_db_path(name)
@@ -37,6 +49,7 @@ def connect(name: str = "lila_system", schema: str = "") -> sqlite3.Connection:
         conns = _local.conns = {}
     conn = conns.get(path)
     if conn is not None:
+        _ensure_schema(conn, path, schema)
         return conn
     os.makedirs(os.path.dirname(path), exist_ok=True)
     conn = sqlite3.connect(path, timeout=10, isolation_level=None, check_same_thread=False)
@@ -44,12 +57,7 @@ def connect(name: str = "lila_system", schema: str = "") -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA busy_timeout=10000")
-    if schema:
-        with _init_lock:
-            key = f"{path}:{hash(schema)}"
-            if not _initialized.get(key):
-                conn.executescript(schema)
-                _initialized[key] = True
+    _ensure_schema(conn, path, schema)
     conns[path] = conn
     return conn
 

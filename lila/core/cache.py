@@ -1,17 +1,22 @@
-"""Lila Framework v2.0.x Cache.
+"""Lila Framework v2.3.x Cache.
 
 Drivers:
-- ``memory`` (default): in-process LRU + TTL, perfect for 1-2 workers.
+- ``memory`` (default): in-process LRU + TTL, fastest for single-worker apps.
+- ``sqlite``: zero-infra portable multi-worker shared cache (SQLite WAL + mmap,
+  atomic counters, TTL expiry) — shares cache across 2+ workers without Redis.
 - ``redis``: used only when the package is installed AND the server is reachable.
   If Redis is configured but offline, Lila logs once and falls back to memory.
-- ``file``: last-resort persistent JSON cache (``app/cache/data``).
+- ``file``: persistent JSON cache (``app/cache/data``).
 
-No pickle is used for Redis values: cache poisoning cannot become RCE.
+No pickle is used for Redis/SQLite/file values: cache poisoning cannot become RCE.
 """
 
 import asyncio
+import copy
+import fnmatch
 import os
 import json
+import sqlite3
 import time
 import inspect
 import hashlib
@@ -117,7 +122,31 @@ class Cache:
     _redis_failed_until: float = 0.0
     _redis_warned: bool = False
     _file_dir: Optional[str] = None
+    _sqlite_path: Optional[str] = None
+    _sqlite_local = threading.local()
+    _sqlite_ops: int = 0
     _lock = threading.RLock()
+
+    _REDIS_INCR_LUA = (
+        "local v = redis.call('INCR', KEYS[1])\n"
+        "local ttl = tonumber(ARGV[1])\n"
+        "if ttl and ttl > 0 then\n"
+        "  local cur = redis.call('TTL', KEYS[1])\n"
+        "  if v == 1 or cur == -1 then\n"
+        "    redis.call('EXPIRE', KEYS[1], ttl)\n"
+        "  end\n"
+        "end\n"
+        "return v\n"
+    )
+
+    _SQLITE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS lila_cache (
+        key TEXT PRIMARY KEY,
+        value BLOB NOT NULL,
+        expires_at REAL
+    );
+    CREATE INDEX IF NOT EXISTS ix_lila_cache_exp ON lila_cache (expires_at);
+    """
 
     # --------------------------------------------------------------------------
     # Configuration
@@ -128,7 +157,7 @@ class Cache:
             driver = str(ENV_CONFIG.get("CACHE_DRIVER", "memory")).lower().strip()
         else:
             driver = str(driver).lower().strip()
-        if driver not in ("memory", "redis", "file"):
+        if driver not in ("memory", "redis", "file", "sqlite"):
             driver = "memory"
 
         cls._options = options or {}
@@ -157,6 +186,23 @@ class Cache:
                 cls._file_dir = None
         else:
             cls._file_dir = None
+
+        if driver == "sqlite":
+            raw_path = str(
+                cls._options.get("path")
+                or ENV_CONFIG.get("CACHE_SQLITE_PATH")
+                or os.getenv("CACHE_SQLITE_PATH")
+                or os.getenv("SQLITE_CACHE_PATH")
+                or "app/cache/lila_cache.db"
+            )
+            cls._sqlite_path = raw_path if os.path.isabs(raw_path) else get_data_path(raw_path)
+            try:
+                os.makedirs(os.path.dirname(cls._sqlite_path) or ".", exist_ok=True)
+            except Exception:
+                driver = "memory"
+                cls._sqlite_path = None
+        else:
+            cls._sqlite_path = None
 
         cls._driver = driver
         cls._configured = True
@@ -195,6 +241,13 @@ class Cache:
         if cls._redis_sync is not None:
             try:
                 cls._redis_sync.close()
+            except Exception:
+                pass
+        if cls._redis_async is not None:
+            stale = cls._redis_async
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(stale.aclose())
             except Exception:
                 pass
         cls._redis_sync = None
@@ -347,12 +400,140 @@ class Cache:
         return os.path.join(cls._file_dir, f"{cls._file_namespace(key)}-{digest}.json")
 
     @classmethod
-    def _file_delete_prefix(cls, prefix: str) -> None:
-        """Deletes file-cache entries whose key starts with ``prefix``."""
+    def _sqlite_conn(cls) -> Optional[sqlite3.Connection]:
+        path = cls._sqlite_path
+        if not path:
+            return None
+        conns = getattr(cls._sqlite_local, "conns", None)
+        if conns is None:
+            conns = {}
+            cls._sqlite_local.conns = conns
+        conn = conns.get(path)
+        if conn is None:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            conn = sqlite3.connect(path, timeout=10.0, isolation_level=None, check_same_thread=False)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA busy_timeout=10000")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA mmap_size=67108864")
+            conn.executescript(cls._SQLITE_SCHEMA)
+            conns[path] = conn
+        return conn
+
+    @classmethod
+    def _sqlite_maybe_prune(cls, conn: sqlite3.Connection, now: float) -> None:
+        cls._sqlite_ops += 1
+        if cls._sqlite_ops % 200 == 0:
+            try:
+                conn.execute("DELETE FROM lila_cache WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
+            except Exception:
+                pass
+
+    @classmethod
+    def _sqlite_get(cls, key: str) -> Any:
+        conn = cls._sqlite_conn()
+        if conn is None:
+            return None
+        now = time.time()
+        try:
+            row = conn.execute("SELECT value, expires_at FROM lila_cache WHERE key = ?", (key,)).fetchone()
+            if row is None:
+                return None
+            raw, exp = row
+            if exp is not None and exp <= now:
+                conn.execute("DELETE FROM lila_cache WHERE key = ?", (key,))
+                return None
+            return cls._deserialize(raw if isinstance(raw, (bytes, bytearray)) else str(raw).encode("utf-8"))
+        except Exception:
+            return None
+
+    @classmethod
+    def _sqlite_set(cls, key: str, value: Any, ttl: int) -> bool:
+        conn = cls._sqlite_conn()
+        if conn is None:
+            return False
+        now = time.time()
+        exp = now + ttl if ttl > 0 else None
+        try:
+            raw = cls._serialize(value)
+            conn.execute(
+                "INSERT INTO lila_cache (key, value, expires_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, expires_at=excluded.expires_at",
+                (key, sqlite3.Binary(raw), exp),
+            )
+            cls._sqlite_maybe_prune(conn, now)
+            return True
+        except Exception:
+            return False
+
+    @classmethod
+    def _sqlite_incr(cls, key: str, ttl: int) -> int:
+        conn = cls._sqlite_conn()
+        if conn is None:
+            return cls._memory_incr(key, ttl)
+        now = time.time()
+        exp = now + ttl if ttl > 0 else None
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute("SELECT value, expires_at FROM lila_cache WHERE key = ?", (key,)).fetchone()
+                new_val = 1
+                next_exp = exp
+                if row is not None and (row[1] is None or row[1] > now):
+                    try:
+                        cur = cls._deserialize(row[0] if isinstance(row[0], (bytes, bytearray)) else str(row[0]).encode("utf-8"))
+                        new_val = int(cur) + 1
+                    except Exception:
+                        new_val = 1
+                    next_exp = row[1]
+                conn.execute(
+                    "INSERT INTO lila_cache (key, value, expires_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value, expires_at=excluded.expires_at",
+                    (key, sqlite3.Binary(cls._serialize(new_val)), next_exp),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            cls._sqlite_maybe_prune(conn, now)
+            return new_val
+        except Exception:
+            return cls._memory_incr(key, ttl)
+
+    @classmethod
+    def _sqlite_delete(cls, key: str) -> None:
+        conn = cls._sqlite_conn()
+        if conn is None:
+            return
+        try:
+            if "*" in key or "?" in key or "[" in key:
+                conn.execute("DELETE FROM lila_cache WHERE key GLOB ?", (key,))
+            else:
+                conn.execute("DELETE FROM lila_cache WHERE key = ?", (key,))
+        except Exception:
+            pass
+
+    @classmethod
+    def _sqlite_clear(cls, include_sessions: bool = False) -> None:
+        conn = cls._sqlite_conn()
+        if conn is None:
+            return
+        try:
+            if include_sessions:
+                conn.execute("DELETE FROM lila_cache")
+            else:
+                conn.execute("DELETE FROM lila_cache WHERE key NOT LIKE 'session:%'")
+        except Exception:
+            pass
+
+    @classmethod
+    def _file_delete_pattern(cls, pattern: str) -> None:
+        """Deletes file-cache entries whose key matches glob ``pattern``."""
         if not cls._file_dir or not os.path.isdir(cls._file_dir):
             return
+        prefix = pattern.split("*", 1)[0].split("?", 1)[0].split("[", 1)[0]
         parts = prefix.split(":")
-        # "model:products:" -> namespace known, only scan those files.
         name_prefix = ""
         if len(parts) > 2:
             name_prefix = cls._file_namespace(prefix) + "-"
@@ -365,7 +546,7 @@ class Cache:
                     stored_key = str(json.load(fh).get("key", ""))
             except Exception:
                 continue
-            if stored_key.startswith(prefix):
+            if fnmatch.fnmatchcase(stored_key, pattern):
                 try:
                     os.remove(path)
                 except Exception:
@@ -379,7 +560,8 @@ class Cache:
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 record = json.load(fh)
-            if float(record.get("exp", 0)) <= time.time():
+            exp = record.get("exp")
+            if exp is not None and float(exp) <= time.time():
                 try:
                     os.remove(path)
                 except Exception:
@@ -394,7 +576,7 @@ class Cache:
         path = cls._file_path(key)
         if not path:
             return False
-        expiry = time.time() + ttl if ttl > 0 else float("inf")
+        expiry = time.time() + ttl if ttl > 0 else None
         try:
             payload = {"exp": expiry, "data": cls._serialize(value).decode("utf-8"), "key": key}
             tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
@@ -413,13 +595,13 @@ class Cache:
         with cls._lock:
             now = time.time()
             new_value = 1
-            expiry = now + ttl if ttl > 0 else float("inf")
+            expiry = now + ttl if ttl > 0 else None
             if os.path.isfile(path):
                 try:
                     with open(path, "r", encoding="utf-8") as fh:
                         record = json.load(fh)
-                    existing_exp = float(record.get("exp", 0))
-                    if existing_exp > now:
+                    existing_exp = record.get("exp")
+                    if existing_exp is None or float(existing_exp) > now:
                         val = cls._deserialize(record["data"].encode("utf-8"))
                         new_value = (int(val) if val is not None else 0) + 1
                         expiry = existing_exp
@@ -542,6 +724,9 @@ class Cache:
                 value = cls._file_get(key)
                 if value is not None:
                     return value
+        if driver == "sqlite":
+            value = cls._sqlite_get(key)
+            return default if value is None else value
         if driver == "file":
             value = cls._file_get(key)
             return default if value is None else value
@@ -567,6 +752,10 @@ class Cache:
             if cls._file_dir and cls._file_set(key, value, ttl):
                 return True
             return cls._memory_set(key, value, ttl)
+        if driver == "sqlite":
+            if cls._sqlite_set(key, value, ttl):
+                return True
+            return cls._memory_set(key, value, ttl)
         if driver == "file":
             if cls._file_set(key, value, ttl):
                 return True
@@ -576,11 +765,12 @@ class Cache:
     @classmethod
     def delete(cls, key: str) -> None:
         driver = cls._get_driver()
+        is_glob = any(ch in key for ch in ("*", "?", "["))
         if driver == "redis":
             r = cls._get_redis_sync()
             if r is not None:
                 try:
-                    if "*" in key:
+                    if is_glob:
                         cursor = 0
                         while True:
                             cursor, keys = r.scan(cursor=cursor, match=f"lila:cache:{key}", count=100)
@@ -592,17 +782,18 @@ class Cache:
                         r.delete(f"lila:cache:{key}")
                 except Exception as exc:
                     cls._mark_redis_down(exc)
-        if "*" in key:
-            prefix = key.split("*", 1)[0]
+        if is_glob:
             with cls._lock:
-                for k in [k for k in cls._DATA if k.startswith(prefix)]:
+                for k in [k for k in cls._DATA if fnmatch.fnmatchcase(k, key)]:
                     cls._DATA.pop(k, None)
         else:
             with cls._lock:
                 cls._DATA.pop(key, None)
+        if cls._sqlite_path:
+            cls._sqlite_delete(key)
         if cls._file_dir:
-            if "*" in key:
-                cls._file_delete_prefix(key.split("*", 1)[0])
+            if is_glob:
+                cls._file_delete_pattern(key)
             else:
                 cls._file_delete(key)
 
@@ -633,6 +824,8 @@ class Cache:
             else:
                 for k in [k for k in cls._DATA if not k.startswith("session:")]:
                     cls._DATA.pop(k, None)
+        if cls._sqlite_path:
+            cls._sqlite_clear(include_sessions=include_sessions)
         cls._file_clear(include_sessions=include_sessions)
 
     @classmethod
@@ -664,12 +857,12 @@ class Cache:
             if r is not None:
                 try:
                     rk = f"lila:cache:{key}"
-                    value = r.incr(rk)
-                    if value == 1 and ttl > 0:
-                        r.expire(rk, ttl)
+                    value = r.eval(cls._REDIS_INCR_LUA, 1, rk, int(ttl or 0))
                     return int(value)
                 except Exception as exc:
                     cls._mark_redis_down(exc)
+        if driver == "sqlite":
+            return cls._sqlite_incr(key, ttl)
         if driver == "file":
             return cls._file_incr(key, ttl)
         return cls._memory_incr(key, ttl)
@@ -690,11 +883,14 @@ class Cache:
                 except Exception as exc:
                     cls._mark_redis_down(exc)
             if cls._file_dir:
-                value = cls._file_get(key)
+                value = await asyncio.to_thread(cls._file_get, key)
                 if value is not None:
                     return value
+        if driver == "sqlite":
+            value = await asyncio.to_thread(cls._sqlite_get, key)
+            return default if value is None else value
         if driver == "file":
-            value = cls._file_get(key)
+            value = await asyncio.to_thread(cls._file_get, key)
             return default if value is None else value
         value = cls._memory_get(key)
         return default if value is None else value
@@ -715,11 +911,15 @@ class Cache:
                     return True
                 except Exception as exc:
                     cls._mark_redis_down(exc)
-            if cls._file_dir and cls._file_set(key, value, ttl):
+            if cls._file_dir and await asyncio.to_thread(cls._file_set, key, value, ttl):
+                return True
+            return cls._memory_set(key, value, ttl)
+        if driver == "sqlite":
+            if await asyncio.to_thread(cls._sqlite_set, key, value, ttl):
                 return True
             return cls._memory_set(key, value, ttl)
         if driver == "file":
-            if cls._file_set(key, value, ttl):
+            if await asyncio.to_thread(cls._file_set, key, value, ttl):
                 return True
             return cls._memory_set(key, value, ttl)
         return cls._memory_set(key, value, ttl)
@@ -727,11 +927,12 @@ class Cache:
     @classmethod
     async def delete_async(cls, key: str) -> None:
         driver = cls._get_driver()
+        is_glob = any(ch in key for ch in ("*", "?", "["))
         if driver == "redis":
             r = await cls._get_redis_async()
             if r is not None:
                 try:
-                    if "*" in key:
+                    if is_glob:
                         cursor = 0
                         while True:
                             cursor, keys = await r.scan(cursor=cursor, match=f"lila:cache:{key}", count=100)
@@ -744,17 +945,18 @@ class Cache:
                 except Exception as exc:
                     cls._mark_redis_down(exc)
         with cls._lock:
-            if "*" in key:
-                prefix = key.split("*", 1)[0]
-                for k in [k for k in cls._DATA if k.startswith(prefix)]:
+            if is_glob:
+                for k in [k for k in cls._DATA if fnmatch.fnmatchcase(k, key)]:
                     cls._DATA.pop(k, None)
             else:
                 cls._DATA.pop(key, None)
+        if cls._sqlite_path:
+            await asyncio.to_thread(cls._sqlite_delete, key)
         if cls._file_dir:
-            if "*" in key:
-                cls._file_delete_prefix(key.split("*", 1)[0])
+            if is_glob:
+                await asyncio.to_thread(cls._file_delete_pattern, key)
             else:
-                cls._file_delete(key)
+                await asyncio.to_thread(cls._file_delete, key)
 
     @classmethod
     async def clear_async(cls, include_sessions: bool = False) -> None:
@@ -783,7 +985,10 @@ class Cache:
             else:
                 for k in [k for k in cls._DATA if not k.startswith("session:")]:
                     cls._DATA.pop(k, None)
-        cls._file_clear(include_sessions=include_sessions)
+        if cls._sqlite_path:
+            await asyncio.to_thread(cls._sqlite_clear, include_sessions)
+        if cls._file_dir:
+            await asyncio.to_thread(cls._file_clear, include_sessions)
 
     @classmethod
     async def incr_async(cls, key: str, ttl: int = 60) -> int:
@@ -793,15 +998,27 @@ class Cache:
             if r is not None:
                 try:
                     rk = f"lila:cache:{key}"
-                    value = await r.incr(rk)
-                    if value == 1 and ttl > 0:
-                        await r.expire(rk, ttl)
+                    value = await r.eval(cls._REDIS_INCR_LUA, 1, rk, int(ttl or 0))
                     return int(value)
                 except Exception as exc:
                     cls._mark_redis_down(exc)
+        if driver == "sqlite":
+            return await asyncio.to_thread(cls._sqlite_incr, key, ttl)
         if driver == "file":
             return await asyncio.to_thread(cls._file_incr, key, ttl)
         return cls._memory_incr(key, ttl)
+
+    @classmethod
+    def _close_sqlite_local(cls) -> None:
+        conns = getattr(cls._sqlite_local, "conns", None)
+        if not conns:
+            return
+        for conn in list(conns.values()):
+            try:
+                conn.close()
+            except Exception:
+                pass
+        conns.clear()
 
     @classmethod
     async def close_async(cls) -> None:
@@ -817,6 +1034,7 @@ class Cache:
             except Exception:
                 pass
             cls._redis_sync = None
+        cls._close_sqlite_local()
 
     @classmethod
     def close(cls) -> None:
@@ -826,24 +1044,28 @@ class Cache:
             except Exception:
                 pass
             cls._redis_sync = None
+        cls._close_sqlite_local()
 
     @classmethod
     def stats(cls) -> dict:
         now = time.time()
         with cls._lock:
             valid_items = sum(1 for _, exp in cls._DATA.values() if exp > now)
+        active_backend = (
+            "redis" if cls._redis_sync is not None or cls._redis_async is not None
+            else "sqlite" if cls._driver == "sqlite" and cls._sqlite_path
+            else "file" if cls._driver == "file"
+            else "memory"
+        )
         return {
             "driver": cls._get_driver(),
-            "active_backend": (
-                "redis" if cls._redis_sync is not None or cls._redis_async is not None
-                else "file" if cls._driver == "file"
-                else "memory"
-            ),
+            "active_backend": active_backend,
             "memory_items": valid_items,
             "max_items": cls._MAX_ITEMS,
             "memory_mb": round(cls._DATA.total_bytes / (1024 * 1024), 2),
             "max_mb": round(cls._MAX_BYTES / (1024 * 1024), 2),
             "redis_available": has_redis(),
+            "multi_worker_shared": active_backend in ("redis", "sqlite", "file"),
         }
 
 
@@ -851,7 +1073,8 @@ def cached(ttl: int = 300, key_prefix: str = "route"):
     """Decorator to cache endpoint/function results.
 
     Only JSON-friendly results are cached. ``Response``/streaming objects are
-    returned as-is. Cache keys include the request identity to avoid leaks.
+    returned as-is. Cache keys include the request identity to avoid leaks, and
+    returned containers are copied so callers cannot mutate cached entries.
     """
     def decorator(fn):
         def _cache_key(args, kwargs) -> str:
@@ -869,12 +1092,12 @@ def cached(ttl: int = 300, key_prefix: str = "route"):
             key = _cache_key(args, kwargs)
             cached_res = await Cache.get_async(key)
             if cached_res is not None:
-                return cached_res
+                return copy.deepcopy(cached_res) if isinstance(cached_res, (dict, list)) else cached_res
             res = fn(*args, **kwargs)
             if asyncio.iscoroutine(res):
                 res = await res
             if isinstance(res, (dict, list, str, int, float, bool)):
-                await Cache.set_async(key, res, ttl=ttl)
+                await Cache.set_async(key, copy.deepcopy(res) if isinstance(res, (dict, list)) else res, ttl=ttl)
             return res
 
         @wraps(fn)
@@ -882,13 +1105,11 @@ def cached(ttl: int = 300, key_prefix: str = "route"):
             key = _cache_key(args, kwargs)
             cached_res = Cache.get(key)
             if cached_res is not None:
-                return cached_res
+                return copy.deepcopy(cached_res) if isinstance(cached_res, (dict, list)) else cached_res
             res = fn(*args, **kwargs)
             if isinstance(res, (dict, list, str, int, float, bool)):
-                Cache.set(key, res, ttl=ttl)
+                Cache.set(key, copy.deepcopy(res) if isinstance(res, (dict, list)) else res, ttl=ttl)
             return res
-
-        import asyncio
 
         return async_wrapper if inspect.iscoroutinefunction(fn) else sync_wrapper
     return decorator

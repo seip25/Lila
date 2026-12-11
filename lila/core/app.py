@@ -361,6 +361,7 @@ class App(Starlette):
             middleware_stack.append(extra)
 
         exception_handlers = {
+            403: self._forbidden_handler,
             404: self._not_found_handler,
             405: self._method_not_allowed_handler,
             500: self._server_error_handler,
@@ -668,7 +669,7 @@ class App(Starlette):
         if request.method == "DELETE":
             from lila.core.csrf import CSRF
 
-            if not CSRF.verify(request):
+            if not await CSRF.verify_async(request):
                 return JSONResponse({"success": False, "message": "Invalid or missing CSRF token"}, status_code=403)
             DebugStore.clear()
             return JSONResponse({"success": True, "message": "Debug history cleared."})
@@ -680,27 +681,119 @@ class App(Starlette):
             context={"history": DebugStore.get_all(), "metrics": get_system_metrics()},
         )
 
+    @staticmethod
+    def _py_type_to_openapi(annotation: Any) -> Dict[str, Any]:
+        if annotation is int:
+            return {"type": "integer"}
+        if annotation is float:
+            return {"type": "number"}
+        if annotation is bool:
+            return {"type": "boolean"}
+        return {"type": "string"}
+
     async def _openapi_json_endpoint(self, request):
-        """Generates an OpenAPI 3.0 schema dynamically."""
+        """Generates a rich OpenAPI 3.0.2 schema dynamically from registered routes."""
+        import re as _re
+
         paths: Dict[str, Any] = {}
         tags = set()
+        components_schemas: Dict[str, Any] = {}
+
+        def _collect_schema(model_cls) -> Optional[Dict[str, Any]]:
+            if model_cls is None or not hasattr(model_cls, "model_json_schema"):
+                return None
+            try:
+                raw = model_cls.model_json_schema(ref_template="#/components/schemas/{model}")
+                defs = raw.pop("$defs", None) or {}
+                for def_name, def_schema in defs.items():
+                    components_schemas[def_name] = def_schema
+                name = getattr(model_cls, "__name__", None)
+                if name:
+                    components_schemas[name] = raw
+                    return {"$ref": f"#/components/schemas/{name}"}
+                return raw
+            except Exception:
+                return None
 
         def add_entry(route_info: dict) -> None:
             p = route_info["path"]
             if self._route_removed(p):
                 return
             openapi_path = _openapi_path(p)
+            path_param_names = set(_re.findall(r"\{([^}:]+)", p))
+            inspector = route_info.get("inspector")
+            body_model = route_info.get("model") or (getattr(inspector, "body_model", None) if inspector else None)
+            resp_model = route_info.get("response_model")
+
+            params_list: List[Dict[str, Any]] = []
+            if inspector is not None:
+                for pname, rparam in inspector.params_map.items():
+                    in_loc = "path" if pname in path_param_names else "query"
+                    schema_t = self._py_type_to_openapi(inspector.path_params.get(pname, str))
+                    if rparam.is_list:
+                        schema_t = {"type": "array", "items": schema_t}
+                    params_list.append({
+                        "name": pname,
+                        "in": in_loc,
+                        "required": True if in_loc == "path" else (bool(rparam.required) and not bool(rparam.is_optional)),
+                        "schema": schema_t,
+                    })
+                if inspector.query_model is not None and hasattr(inspector.query_model, "model_fields"):
+                    for fname, fobj in inspector.query_model.model_fields.items():
+                        params_list.append({
+                            "name": fname,
+                            "in": "query",
+                            "required": bool(fobj.is_required()),
+                            "schema": self._py_type_to_openapi(fobj.annotation),
+                        })
+            else:
+                for pname in sorted(path_param_names):
+                    params_list.append({"name": pname, "in": "path", "required": True, "schema": {"type": "string"}})
+
             paths.setdefault(openapi_path, {})
             for method in route_info.get("methods", []):
                 m_lower = method.lower()
-                paths[openapi_path][m_lower] = {
+                responses: Dict[str, Any] = {
+                    "200": {"description": "Successful Response"},
+                    "422": {"description": "Validation Error"},
+                }
+                resp_ref = _collect_schema(resp_model)
+                if resp_ref is not None:
+                    responses["200"] = {
+                        "description": "Successful Response",
+                        "content": {"application/json": {"schema": resp_ref}},
+                    }
+                if route_info.get("auth") or route_info.get("api_key"):
+                    responses["401"] = {"description": "Unauthorized"}
+                if route_info.get("roles") or route_info.get("permissions"):
+                    responses["403"] = {"description": "Forbidden"}
+
+                op: Dict[str, Any] = {
                     "summary": route_info.get("summary", ""),
                     "tags": route_info.get("tags", []),
-                    "responses": {
-                        "200": {"description": "Successful Response"},
-                        "422": {"description": "Validation Error"},
-                    },
+                    "responses": responses,
                 }
+                if route_info.get("description"):
+                    op["description"] = route_info["description"]
+                if params_list:
+                    op["parameters"] = params_list
+                if body_model is not None and m_lower in ("post", "put", "patch", "delete"):
+                    body_ref = _collect_schema(body_model)
+                    if body_ref is not None:
+                        op["requestBody"] = {
+                            "required": not bool(getattr(inspector, "body_optional", False)),
+                            "content": {"application/json": {"schema": body_ref}},
+                        }
+                sec: List[Dict[str, list]] = []
+                if route_info.get("auth"):
+                    sec.append({"CookieSession": []})
+                if route_info.get("api_key"):
+                    sec.append({"ApiKeyAuth": []})
+                    sec.append({"BearerAuth": []})
+                if sec:
+                    op["security"] = sec
+
+                paths[openapi_path][m_lower] = op
                 for t in route_info.get("tags", []):
                     tags.add(t)
 
@@ -712,7 +805,7 @@ class App(Starlette):
         for route_info in self._openapi_extra:
             add_entry(route_info)
 
-        schema = {
+        schema: Dict[str, Any] = {
             "openapi": "3.0.2",
             "info": {
                 "title": ENV_CONFIG.get("TITLE_PROJECT", "Lila Application"),
@@ -721,6 +814,14 @@ class App(Starlette):
             },
             "paths": paths,
             "tags": [{"name": t} for t in sorted(tags)],
+            "components": {
+                "schemas": components_schemas,
+                "securitySchemes": {
+                    "BearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
+                    "ApiKeyAuth": {"type": "apiKey", "in": "header", "name": "X-API-Key"},
+                    "CookieSession": {"type": "apiKey", "in": "cookie", "name": "auth"},
+                },
+            },
         }
         return JSONResponse(schema)
 
@@ -761,25 +862,51 @@ class App(Starlette):
         return HTMLResponse(html)
 
     def _wants_json(self, request) -> bool:
-        accept = request.headers.get("accept", "").lower()
         path = request.url.path
-        return (
-            accept.startswith("application/json")
-            or accept.startswith("*/*")
-            or path == "/api"
-            or path.startswith("/api/")
-            or path.startswith("/admin/api/")
-        )
+        if path == "/api" or path.startswith("/api/") or path.startswith("/admin/api/"):
+            return True
+        accept = request.headers.get("accept", "").lower()
+        if "text/html" in accept:
+            return False
+        if "application/json" in accept:
+            return True
+        if request.headers.get("x-requested-with", "").lower() == "xmlhttprequest":
+            return True
+        return False
+
+    def _render_error_page(
+        self,
+        request,
+        status_code: int,
+        title_key: str,
+        fallback_heading: str,
+        headers: Optional[dict] = None,
+    ):
+        from lila.core.templates import render
+
+        try:
+            project_tpl = get_base_path("resources", "html", f"{status_code}.jinja")
+            template_name = str(status_code) if os.path.isfile(project_tpl) else f"lila/{status_code}"
+            return render(
+                request,
+                template_name,
+                status_code=status_code,
+                title=title_key,
+                robots="noindex",
+                headers=headers,
+            )
+        except Exception:
+            return HTMLResponse(f"<h1>{status_code} - {fallback_heading}</h1>", status_code=status_code, headers=headers)
+
+    async def _forbidden_handler(self, request, exc):
+        if self._wants_json(request):
+            return JSONResponse({"success": False, "message": "Forbidden"}, status_code=403)
+        return self._render_error_page(request, 403, "forbidden", "Forbidden")
 
     async def _not_found_handler(self, request, exc):
         if self._wants_json(request):
             return JSONResponse({"success": False, "message": "Resource not found"}, status_code=404)
-        from lila.core.templates import render
-
-        # Prefer the project's resources/html/404.jinja; fall back to the bundled one.
-        project_404 = get_base_path("resources", "html", "404.jinja")
-        template_name = "404" if os.path.isfile(project_404) else "lila/404"
-        return render(request, template_name, status_code=404, title="not_found", robots="noindex")
+        return self._render_error_page(request, 404, "not_found", "Not Found")
 
     async def _server_error_handler(self, request, exc):
         from lila.core.logger import Logger
@@ -787,7 +914,7 @@ class App(Starlette):
         Logger.error(f"Unhandled error on {request.url.path}: {exc}", exception=exc)
         if self._wants_json(request):
             return JSONResponse({"success": False, "message": "Internal server error"}, status_code=500)
-        return HTMLResponse("<h1>500 - Internal Server Error</h1>", status_code=500)
+        return self._render_error_page(request, 500, "server_error", "Internal Server Error")
 
     async def _method_not_allowed_handler(self, request, exc):
         allowed = getattr(exc, "headers", None) or {}
@@ -797,7 +924,7 @@ class App(Starlette):
                 status_code=405,
                 headers=allowed,
             )
-        return HTMLResponse("<h1>405 - Method Not Allowed</h1>", status_code=405, headers=allowed)
+        return self._render_error_page(request, 405, "method_not_allowed", "Method Not Allowed", headers=allowed)
 
     def _mount_observability(self) -> None:
         """/health (+ /health/details, /metrics) unless the project defines them."""

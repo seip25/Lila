@@ -38,8 +38,10 @@ def _files(root: str, exts: tuple) -> List[str]:
 def used_keys(project_dir: str = ".") -> Dict[str, Set[str]]:
     """key -> set of files using it."""
     keys: Dict[str, Set[str]] = {}
-    sources = _files(os.path.join(project_dir, "resources"), (".jinja", ".html")) + _files(
-        os.path.join(project_dir, "app"), (".py",)
+    sources = (
+        _files(os.path.join(project_dir, "resources"), (".jinja", ".html"))
+        + _files(os.path.join(project_dir, "resources", "react"), (".tsx", ".jsx", ".ts", ".js"))
+        + _files(os.path.join(project_dir, "app"), (".py",))
     )
     for path in sources:
         try:

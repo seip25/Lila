@@ -36,26 +36,36 @@ reachable, and a file cache fallback.
   built-in JinjaX-style `<x-*>` components (`<x-card>`, `<x-form>`, `<x-input>`,
   `<x-button>`, `<x-datatable>`, `<x-modal>`, `<x-drawer>`, etc.), `request.flash()`,
   and `data-lila-form` / `data-action` build interactive UIs without page scripts.
-- 💾 **Zero infrastructure by default**: Async SQLite with WAL, an in-memory LRU
-  cache, and `CACHE_DRIVER="file"` for a persistent fallback. `CACHE_DRIVER="redis"`
-  is used only when the Redis package is installed **and the server answers**;
-  otherwise Lila logs once and falls back to memory.
-- 🗄️ **Real migrations**: `lila migrate` creates tables, adds and renames columns
-  and creates indexes; `--plan` shows the diff first and risky changes are only reported.
+- 💾 **Zero infrastructure by default**: Async SQLite with WAL, in-memory LRU
+  cache, `CACHE_DRIVER="sqlite"` (WAL + mmap) for **multi-worker shared cache
+  without Redis**, and `CACHE_DRIVER="file"` fallback. `CACHE_DRIVER="redis"` is
+  used only when installed and reachable.
+- 🗄️ **Real migrations & rich ActiveRecord**: `lila migrate` creates tables, adds
+  and renames columns and creates indexes; `BaseModel` includes lifecycle hooks
+  (`before_insert`/`after_update`/...), `bulk_insert_async`/`upsert_async`, and
+  keyset `cursor_paginate_async`.
+- 🧩 **Batteries included**: `Depends()` dependency injection, expiring HMAC
+  `SignedURL`, Stripe/GitHub/Lila `Webhook` verification, per-route `etag` &
+  `Cache-Control`, proxy-aware real IP (`TRUSTED_PROXIES` for Nginx), and themed
+  `403`/`404`/`405`/`500` error pages.
 - ⏱️ **Background work without Redis**: `@task` queue and `@every`/`@cron` jobs on
-  their own SQLite files, Jinja email templates, Server-Sent Events.
+  their own SQLite files, Jinja email templates, Server-Sent Events with
+  `Last-Event-ID` replay.
 - 🔐 **Roles & permissions, API keys and rotating JWT refresh tokens** built in.
 - 📈 **Lean in production**: `lila css build` (compiled Tailwind, no Node),
   precompressed static files, ETag/304, cache memory budget, Granian support,
   `lila bench`, protected `/health` and Prometheus `/metrics`.
-- 🤖 **AI helper** (`core/ia.py`): OpenAI, DeepSeek and Gemini with explicit PII
-  masking/restoration, prompt cache and per-IP rate limits.
-- 🔐 **Auth 2.0**: cookie sessions without sensitive fields, Argon2id, CSRF for
-  classic HTML forms, Google/GitHub/Discord OAuth, login lockout and email reset
-  links (SMTP optional).
-- 🛠️ **Admin 2.0**: CRUD, CSV export, cache purge, logs and honest telemetry.
-- 🖥️ **Desktop mode**: `lila desktop dev` / `lila desktop build` (PyInstaller
-  bundles `main` and the Lila templates/assets).
+- 🤖 **AI helper** (`core/ia.py`): OpenAI, DeepSeek and Gemini (`gemini-2.5-flash`)
+  with explicit PII masking/restoration, streaming, prompt cache and per-IP rate limits.
+- 🔐 **Auth 2.0 + Google Authenticator 2FA**: cookie sessions without sensitive
+  fields, Argon2id (with transparent rehash), CSRF, Google/GitHub/Discord OAuth,
+  offline QR SVG + TOTP + single-use backup codes in login, dashboard & profile
+  (Jinja and React).
+- 🛠️ **Admin 2.0 (2FA on by default)**: mandatory Google Authenticator 2FA
+  (`ADMIN_2FA=true`), CRUD, soft-delete trash/restore, CSV export, cache purge,
+  logs and honest telemetry.
+- 🖥️ **Clean Desktop mode**: `lila desktop dev` / `lila desktop build` keeps all
+  scratch files in `.lila/build/` and auto-prunes them after build (`lila desktop clean`).
 - 🌍 **Locales**: `en`, `es`, `pt` and `zh` built in, plus project overrides in
   `app/locales/*.json`.
 
@@ -130,7 +140,7 @@ async def users(request: Request, page: int = 1, q: str | None = None):
     # page is a real int; invalid values return HTTP 422
     return {"page": page, "q": q}
 
-@router.get("/users/{id:int}", cache=60, cache_public=True)
+@router.get("/users/{id:int}", cache=60, cache_public=True, etag=True, max_age=60)
 async def get_user(request: Request, id: int):
     return {"id": id}
 
@@ -138,6 +148,11 @@ async def get_user(request: Request, id: int):
 async def create_user(request: Request, data: UserCreate):
     return {"success": True, "email": data.email}
 ```
+
+Use `Depends(...)` (`lila.core.depends`) for reusable sync/async/generator
+dependencies, `SignedURL` (`lila.core.signed_url`) for expiring download/invite
+links, and `Webhook` (`lila.core.webhooks`) for HMAC-SHA256 webhook verification
+(Lila, Stripe, GitHub).
 
 ### Pages: just HTML, the layout is automatic
 
@@ -260,7 +275,8 @@ await Cache.delete_async("key")
 await Cache.clear_async(include_sessions=False)
 ```
 
-`CACHE_DRIVER` accepts `memory` (default), `redis` or `file`. Redis is probed
+`CACHE_DRIVER` accepts `memory` (default), `sqlite` (portable WAL+mmap shared
+cache across 2+ workers without Redis), `redis`, or `file`. Redis is probed
 lazily; if it is down Lila continues with the in-memory cache and logs once.
 
 ### AI with PII masking
@@ -280,20 +296,23 @@ result = await ai.ask(
 Set `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` or `GEMINI_API_KEY`; override the model
 with `OPENAI_MODEL`, `DEEPSEEK_MODEL` or `GEMINI_MODEL`.
 
-### Auth + Admin
+### Auth + Admin (with Google Authenticator 2FA)
 
 ```bash
-lila auth                 # login/register/reset/profile/dashboard + OAuth
-lila admin -u admin -p ... # create/update the admin user
+lila auth                 # interactive wizard: Jinja/React login, register, OAuth + Google Auth 2FA
+lila admin                # interactive wizard: create/update admin (2FA enabled by default: ADMIN_2FA=true)
 lila migrate
-lila crud -m Product --react --auth   # React CRUD page (DataTable + form) + paginated API
-lila admin --react                    # React admin panel
+lila crud                 # interactive model picker: REST API + Jinja/React DataTable CRUD
 ```
 
-Admin lives at `/admin`; OAuth callbacks at `/auth/{provider}/callback`. Set
-`APP_URL` and the provider credentials in `.env`. Password reset requires SMTP
-(`SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`) — in development the
-reset URL is printed to the console instead.
+Admin lives at `/admin` and enforces Google Authenticator TOTP enrollment on
+first login (with offline SVG QR code and 8 single-use backup codes; set
+`ADMIN_2FA=false` to disable). User accounts scaffolded via `lila auth` include
+2FA setup in `/profile`, security status in `/dashboard`, and the `/login/2fa`
+challenge in both Jinja2 and React. OAuth callbacks live at
+`/auth/{provider}/callback`. Set `APP_URL` and provider credentials in `.env`.
+Password reset uses SMTP (`SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`)
+— in development the reset URL is printed to the console instead.
 
 ### React (Vite)
 
@@ -438,40 +457,40 @@ OTEL_ENABLED=true          # OpenTelemetry spans: GET /items/{id}, SQL, tasks
 
 | Command | Description |
 | :--- | :--- |
-| `lila init` | Scaffold a project without overwriting existing files. |
+| `lila init` | Interactive project wizard without overwriting existing files (`--yes` for defaults). |
 | `lila dev` | Uvicorn reload + Jinja/static SSE auto-reload (reads `.env` HOST/PORT). |
-| `lila run -w 2` | Production server (`DEBUG=False` silences access logs unless `--access-log` / `--log-level` is passed; `--graceful-timeout` sets `LILA_GRACEFUL_TIMEOUT`); warns with memory cache and >1 worker. |
+| `lila run -w 2` | Production server (`DEBUG=False` silences access logs unless `--access-log` / `--log-level` is passed; `--graceful-timeout` sets `LILA_GRACEFUL_TIMEOUT`); recommends `CACHE_DRIVER=sqlite` or `redis` when `-w > 1`. |
 | `lila doctor` | Health check: Python, `.env`, SECRET_KEY, DB, templates, public/. |
 | `lila routes` | List every route registered in `main:app`. |
-| `lila auth` | Auth 2.0 scaffold (backups for overwritten files). |
-| `lila admin` | Create/update admin user + link routes safely. |
-| `lila model create` | Generate an ActiveRecord model. |
-| `lila crud --model X [--react] [--auth]` | Paginated/searchable CRUD API + Jinja or React page. |
+| `lila auth` | Interactive Auth 2.0 + Google Authenticator 2FA scaffold (Jinja/React, `--yes` non-interactive). |
+| `lila admin` | Interactive Admin 2.0 setup (Google Auth 2FA on by default) + safe route linking. |
+| `lila model` | Interactive ActiveRecord model & column builder (`--fields "title:str,price:float"`). |
+| `lila crud` | Interactive model picker: paginated/searchable CRUD API + Jinja or React page. |
 | `lila migrate` | Create tables and add missing columns. |
 | `lila migrate rollback` | Undo the last migration batch (`--steps`, `--dry-run`). |
 | `lila migrate --refresh --yes` | Drop and recreate (asks without `--yes`). |
 | `lila optimize` | Minify JS/CSS (needs the optimize extra) + WebP images. |
 | `lila secret-key` | Rotate `SECRET_KEY`. |
-| `lila seo` | `public/sitemap.xml` + `robots.txt` (served at `/sitemap.xml`). |
-| `lila worker` | Redis JSON task worker (`pip install lila-framework[redis]`). |
+| `lila seo` | Interactive `public/sitemap.xml` + `robots.txt` generator (served at `/sitemap.xml`). |
+| `lila worker` | SQLite/Redis task worker (`--driver sqlite\|redis`). |
 | `lila deploy` | Generate systemd + Nginx + Windows Server files in `deploy/`. |
 | `lila css build` | Compiled, minified Tailwind CSS for production (no Node.js). |
 | `lila bench URL` | Requests/s, latency percentiles and server RSS. |
 | `lila tasks` / `lila schedule` | SQLite task queue and `@every`/`@cron` jobs. |
 | `lila i18n check` | Translation keys missing per language. |
 | `sudo "$(which lila)" deploy setup` | Interactive Linux install: `.env` for production, systemd, Nginx, Certbot HTTPS. |
-| `lila backup` | Online, zero-downtime SQLite backup with retention. |
-| `lila desktop dev/build` | Native window / PyInstaller executable (`--exclude`, `--auto-exclude`, `--installer dmg\|msi`, signing, `--update-url`, `--report-url`, `--report-token`, `--telemetry-interval`, `--lan`, `--lan-port`, `--lan-otp-ttl`, auto-backup + auto-migrations on startup). |
+| `lila backup` | Interactive online, zero-downtime SQLite backup with gzip & retention (`--yes`). |
+| `lila desktop dev/build` | Interactive desktop wizard + clean `.lila/build/` packaging (auto-prunes scratch files unless `--keep-build`, `--installer dmg\|msi`, signing, updates, reports, LAN). |
+| `lila desktop clean` | Remove `.lila/build/` and any legacy root build/`.spec` artifacts (`--dist` to include `dist/`). |
 | `lila desktop routes` | Which routes ship in the desktop app + web-only suggestions. |
-| `lila react init/dev/build/types/status` | React + Vite (TypeScript): scaffold, HMR dev server, production build, TS types from models. |
-| `lila auth --react` | Auth pages in React (TypeScript) instead of Jinja. |
+| `lila react init/dev/build/types/status` | Interactive React + Vite (TS/JS): scaffold, HMR dev server, production build, TS types from models. |
 | `lila react ui [--force]` | Add/update the React UI kit in an existing project. |
-| `lila admin --react` | React admin panel (dashboard + CRUD of every model). |
 | `lila desktop release` | `latest.json` (version, URLs, SHA-256) for in-app updates. |
 
 `lila desktop` binds to `127.0.0.1`, enforces a generated local session token and
-allows only one instance. The frozen build stores SQLite/cache/logs in the OS
-application-data directory.
+allows only one instance. Intermediate build files stay inside `.lila/build/`
+and are cleaned automatically after build; frozen apps store SQLite/cache/logs
+in the OS application-data directory.
 
 ---
 

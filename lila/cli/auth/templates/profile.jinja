@@ -86,6 +86,94 @@
           </div>
         </x-form>
 
+        <hr class="border-slate-200 dark:border-slate-800 my-2" />
+
+        <!-- Two-Factor Authentication (Google Authenticator) -->
+        <section id="security-2fa" class="border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 class="text-lg font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                <span>🔐</span> {{ translate['two_factor_auth'] | default('Google Authenticator (2FA)') }}
+                {% if two_factor and two_factor.enabled %}
+                <x-badge color="success">{{ translate['enabled'] | default('Active') }}</x-badge>
+                {% else %}
+                <x-badge color="warning">{{ translate['disabled'] | default('Off') }}</x-badge>
+                {% endif %}
+              </h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {% if two_factor and two_factor.enabled %}
+                  {{ translate['two_factor_active_desc'] | default('Your account is protected with Google Authenticator.') }}
+                  ({{ two_factor.backup_codes_remaining | default(0) }} {{ translate['recovery_codes_left'] | default('recovery codes left') }})
+                {% else %}
+                  {{ translate['two_factor_off_desc'] | default('Scan a QR code with Google Authenticator to require a 6-digit code at sign-in.') }}
+                {% endif %}
+              </p>
+            </div>
+            {% if not (two_factor and two_factor.enabled) %}
+            <x-button type="button" id="btn-start-2fa" variant="primary" size="sm" data-onclick="startUser2faSetup">
+              {{ translate['enable_2fa'] | default('Enable Google Authenticator') }}
+            </x-button>
+            {% endif %}
+          </div>
+
+          <!-- Inline 2FA Setup Panel -->
+          <div id="user-2fa-setup-panel" hidden class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+            <p class="text-xs text-slate-600 dark:text-slate-300">
+              1. Open <strong>Google Authenticator</strong> (or Authy) and scan the QR code below, or enter the setup key manually.
+            </p>
+            <div class="flex flex-col sm:flex-row items-center gap-4">
+              <div id="user-2fa-qr" class="p-2 bg-white rounded-xl border border-slate-200"></div>
+              <div class="flex-1 w-full space-y-3">
+                <div class="p-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <span class="block text-[10px] font-bold uppercase text-slate-400">Manual Setup Key</span>
+                  <code id="user-2fa-secret" class="text-xs font-mono font-bold break-all"></code>
+                </div>
+                <form id="user-2fa-enable-form" class="space-y-3">
+                  <div>
+                    <label for="user-2fa-code" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      2. Enter 6-Digit Verification Code
+                    </label>
+                    <input type="text" id="user-2fa-code" name="code" required inputmode="numeric" autocomplete="one-time-code" placeholder="123456"
+                      class="w-full px-3.5 py-2 font-mono tracking-[0.25em] text-center bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm" />
+                  </div>
+                  <x-button type="submit" variant="primary" size="sm">
+                    {{ translate['confirm_enable_2fa'] | default('Verify & Enable 2FA') }}
+                  </x-button>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <!-- One-time Recovery Codes Box -->
+          <div id="user-2fa-backup-box" hidden class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-3">
+            <p class="text-xs text-amber-800 dark:text-amber-200 font-semibold">
+              Save these single-use recovery codes now. They will not be displayed again.
+            </p>
+            <pre id="user-2fa-backup-list" class="p-3 rounded-xl bg-white dark:bg-slate-950 border border-amber-200 dark:border-amber-800 font-mono text-xs select-all"></pre>
+            <x-button type="button" variant="secondary" size="sm" data-onclick="reloadProfilePage">
+              Done
+            </x-button>
+          </div>
+
+          {% if two_factor and two_factor.enabled %}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+            <form id="user-2fa-regen-form" class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Regenerate Recovery Codes</h4>
+              <x-input type="password" id="regen-password" name="password" label="Current Password" placeholder="••••••••" required />
+              <x-input type="text" id="regen-code" name="code" label="6-Digit Google Authenticator Code" placeholder="123456" autocomplete="one-time-code" required />
+              <x-button type="submit" variant="secondary" size="sm">Regenerate Codes</x-button>
+            </form>
+
+            <form id="user-2fa-disable-form" class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-red-600 dark:text-red-400">Disable 2FA</h4>
+              <x-input type="password" id="disable-password" name="password" label="Current Password" placeholder="••••••••" required />
+              <x-input type="text" id="disable-code" name="code" label="6-Digit Code or Recovery Code" placeholder="123456" autocomplete="one-time-code" required />
+              <x-button type="submit" variant="danger" size="sm">Disable Google Authenticator</x-button>
+            </form>
+          </div>
+          {% endif %}
+        </section>
+
         <hr class="border-slate-250 dark:border-slate-800 my-4" />
 
         <div class="border border-red-200 dark:border-red-950/40 rounded-2xl p-6 bg-red-50/20 dark:bg-red-950/10">
@@ -117,3 +205,89 @@
     </main>
   </div>
 </div>
+
+<script{{ nonce_attr | default('') }}>
+  function reloadProfilePage() {
+    window.location.reload();
+  }
+
+  async function startUser2faSetup() {
+    try {
+      var res = await Http('/profile/2fa/setup', 'POST', {});
+      if (!res || !res.success) {
+        lila('toast', { title: 'Error', description: (res && res.msg) || 'Could not start 2FA setup', type: 'error' });
+        return;
+      }
+      document.getElementById('user-2fa-qr').innerHTML = res.qr_svg || '';
+      document.getElementById('user-2fa-secret').textContent = res.secret || '';
+      document.getElementById('user-2fa-setup-panel').hidden = false;
+      var inp = document.getElementById('user-2fa-code');
+      if (inp) inp.focus();
+    } catch (err) {
+      lila('toast', { title: 'Error', description: (err && err.data && err.data.msg) || err.message || 'Error', type: 'error' });
+    }
+  }
+
+  (function () {
+    var enableForm = document.getElementById('user-2fa-enable-form');
+    if (enableForm) {
+      enableForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var code = (document.getElementById('user-2fa-code').value || '').trim();
+        try {
+          var res = await Http('/profile/2fa/enable', 'POST', { code: code });
+          if (res && res.success) {
+            document.getElementById('user-2fa-setup-panel').hidden = true;
+            document.getElementById('user-2fa-backup-list').textContent = (res.backup_codes || []).join('\n');
+            document.getElementById('user-2fa-backup-box').hidden = false;
+            lila('toast', { title: '2FA Active', description: res.msg || 'Google Authenticator enabled.', type: 'success' });
+          } else {
+            lila('toast', { title: 'Error', description: (res && res.msg) || 'Invalid code', type: 'error' });
+          }
+        } catch (err) {
+          lila('toast', { title: 'Error', description: (err && err.data && err.data.msg) || err.message || 'Invalid code', type: 'error' });
+        }
+      });
+    }
+
+    var regenForm = document.getElementById('user-2fa-regen-form');
+    if (regenForm) {
+      regenForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var payload = Object.fromEntries(new FormData(e.target));
+        try {
+          var res = await Http('/profile/2fa/backup-codes', 'POST', payload);
+          if (res && res.success) {
+            document.getElementById('user-2fa-backup-list').textContent = (res.backup_codes || []).join('\n');
+            document.getElementById('user-2fa-backup-box').hidden = false;
+            regenForm.reset();
+            lila('toast', { title: 'Recovery Codes Updated', description: res.msg || 'Save your new codes.', type: 'success' });
+          } else {
+            lila('toast', { title: 'Error', description: (res && res.msg) || 'Failed', type: 'error' });
+          }
+        } catch (err) {
+          lila('toast', { title: 'Error', description: (err && err.data && err.data.msg) || err.message || 'Failed', type: 'error' });
+        }
+      });
+    }
+
+    var disableForm = document.getElementById('user-2fa-disable-form');
+    if (disableForm) {
+      disableForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var payload = Object.fromEntries(new FormData(e.target));
+        try {
+          var res = await Http('/profile/2fa/disable', 'POST', payload);
+          if (res && res.success) {
+            lila('toast', { title: '2FA Disabled', description: res.msg || 'Google Authenticator disabled.', type: 'success' });
+            setTimeout(function () { window.location.reload(); }, 400);
+          } else {
+            lila('toast', { title: 'Error', description: (res && res.msg) || 'Failed', type: 'error' });
+          }
+        } catch (err) {
+          lila('toast', { title: 'Error', description: (err && err.data && err.data.msg) || err.message || 'Failed', type: 'error' });
+        }
+      });
+    }
+  })();
+</script>

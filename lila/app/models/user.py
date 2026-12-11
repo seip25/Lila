@@ -17,8 +17,8 @@ def _looks_hashed(value: str) -> bool:
 
 class User(BaseModel):
     __tablename__ = "users"
-    # Never serialize credentials through to_dict()/JSON/session cookies.
-    __private_fields__ = ("password", "token")
+    # Never serialize credentials or TOTP secrets through to_dict()/JSON/session cookies.
+    __private_fields__ = ("password", "token", "totp_secret", "totp_backup_codes")
 
     id = Column(Integer, primary_key=True, autoincrement=True, index=True)
     name = Column(String(length=100), nullable=False)
@@ -26,6 +26,12 @@ class User(BaseModel):
     password = Column(String(length=255), nullable=False)
     token = Column(String(length=150), nullable=True)
     active = Column(Integer, nullable=False, default=1)
+    email_verified = Column(Integer, nullable=False, default=0)
+
+    # Google Authenticator / TOTP 2FA fields
+    totp_secret = Column(String(length=64), nullable=True)
+    totp_enabled = Column(Integer, nullable=False, default=0)
+    totp_backup_codes = Column(String(length=1024), nullable=True)
 
     # Better Auth OAuth support fields
     oauth_provider = Column(String(length=50), nullable=True)
@@ -35,7 +41,7 @@ class User(BaseModel):
     created_at = Column(TIMESTAMP, nullable=False, server_default=func.now())
 
     @classmethod
-    def get_all(cls, select: str = "id,email,name,active,oauth_provider,created_at", limit: int = 1000, **filters):
+    def get_all(cls, select: str = "id,email,name,active,totp_enabled,oauth_provider,created_at", limit: int = 1000, **filters):
         return super().get_all(select=select, limit=limit, **filters)
 
     def set_password(self, password: str):
@@ -64,7 +70,7 @@ class User(BaseModel):
 
     @classmethod
     async def get_by_id_with_password_async(cls, user_id):
-        """Returns the ORM row (including password) for auth checks only."""
+        """Returns the ORM row (including password and 2FA fields) for auth checks only."""
         conn = cls.get_connection()
         async with conn.transaction() as session:
             stmt = select(cls).where(cls.id == user_id, cls.active == 1).limit(1)
@@ -97,6 +103,10 @@ class User(BaseModel):
             password=raw_pw,
             token=values.pop("token", None) or hashlib.sha256(secrets.token_hex(16).encode()).hexdigest(),
             active=int(values.pop("active", 1) or 1),
+            email_verified=int(values.pop("email_verified", 0) or 0),
+            totp_secret=values.pop("totp_secret", None),
+            totp_enabled=int(values.pop("totp_enabled", 0) or 0),
+            totp_backup_codes=values.pop("totp_backup_codes", None),
             oauth_provider=values.pop("oauth_provider", None),
             oauth_id=values.pop("oauth_id", None),
             avatar_url=values.pop("avatar_url", None),

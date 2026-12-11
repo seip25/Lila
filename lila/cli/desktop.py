@@ -511,6 +511,9 @@ def build(
     lan: Optional[bool] = typer.Option(None, "--lan/--no-lan", help="Enable opt-in LAN gateway with OTP pairing (default DESKTOP_LAN=False)"),
     lan_port: Optional[int] = typer.Option(None, "--lan-port", help="Preferred port for LAN gateway (0 = auto)"),
     lan_otp_ttl: Optional[int] = typer.Option(None, "--lan-otp-ttl", help="LAN OTP pairing TTL in seconds (default 300)"),
+    keep_build: bool = typer.Option(False, "--keep-build", help="Keep intermediate PyInstaller/WiX scratch directories under .lila/build/"),
+    interactive: bool = typer.Option(False, "--interactive", help="Force interactive configuration wizard"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags"),
 ):
     """
     Bundles the Lila application into a standalone native executable (.exe / .app) using PyInstaller.
@@ -527,9 +530,63 @@ def build(
         typer.echo("Install it using: pip install pyinstaller OR pip install \"lila-framework[desktop]\"")
         raise typer.Exit(code=1)
 
+    from lila.cli._prompts import ask_choice, ask_confirm, ask_text, banner, ensure_gitignore_entry, is_interactive
+    from lila.cli.react import is_react_project
     from lila.core.config import ConfigLoader, ENV_CONFIG
 
     ConfigLoader.load()
+    ensure_gitignore_entry(".lila/")
+
+    no_explicit_flags = (
+        name is None
+        and onefile is None
+        and installer == "none"
+        and version is None
+        and react is None
+        and menu is None
+        and lan is None
+        and not exclude
+        and not auto_exclude
+    )
+    if (interactive or no_explicit_flags) and is_interactive(yes):
+        banner("Lila Desktop Build Wizard", "Press Enter to accept defaults; pass --yes to skip.")
+        default_name = str(ENV_CONFIG.get("TITLE_PROJECT", "LilaApp") or "LilaApp")
+        name = ask_text("Application name", default=name or default_name, required=True)
+        default_ver = str(ENV_CONFIG.get("VERSION_PROJECT", "1.0.0") or "1.0.0")
+        version = ask_text("Version", default=version or default_ver, required=True)
+
+        installer_choices = [
+            ("none", "Standalone executable only (dist/)"),
+            ("auto", "Native OS installer (.msi on Windows, .dmg on macOS)"),
+        ]
+        if sys.platform == "win32":
+            installer_choices.append(("msi", "Windows MSI installer (WiX Toolset)"))
+        elif sys.platform == "darwin":
+            installer_choices.append(("dmg", "macOS DMG disk image (hdiutil)"))
+        installer = ask_choice("Output package", installer_choices, default=installer)
+
+        default_onefile = installer == "none"
+        pkg_mode = ask_choice(
+            "Bundle layout",
+            [
+                ("onefile", "Single self-contained executable (--onefile)"),
+                ("onedir", "Directory bundle (--onedir, faster startup & ideal for installers)"),
+            ],
+            default="onefile" if (onefile if onefile is not None else default_onefile) else "onedir",
+        )
+        onefile = pkg_mode == "onefile"
+
+        if react is None:
+            detected_react = is_react_project()
+            react = ask_confirm("Build React frontend before packaging?", default=detected_react)
+        if menu is None:
+            menu = ask_confirm("Include native application menu bar (File, Edit, View, Help)?", default=ENV_CONFIG.get_bool("DESKTOP_MENU", True))
+        if not auto_exclude and not exclude:
+            auto_exclude = ask_confirm("Auto-exclude web-only routes (payments, webhooks, uploads)?", default=False)
+        if lan is None:
+            lan = ask_confirm("Enable opt-in LAN gateway (with 6-digit OTP pairing)?", default=ENV_CONFIG.get_bool("DESKTOP_LAN", False))
+        keep_build = not ask_confirm("Clean intermediate .lila/build/ files after build succeeds?", default=not keep_build)
+
     app_name = (name or ENV_CONFIG.get("TITLE_PROJECT", "LilaApp")).replace(" ", "_")
     app_name = "".join(ch for ch in app_name if ch.isalnum() or ch in ("_", "-")) or "LilaApp"
 
@@ -909,6 +966,7 @@ finally:
 
     if os.path.isdir("public"):
         _add_data("public", "public")
+    res_stage = None
     if os.path.isdir("resources"):
         if os.path.isdir(os.path.join("resources", "react")) and os.path.isdir(os.path.join("public", "build")):
             res_stage = os.path.join(build_root, "resources_stage")
@@ -937,6 +995,8 @@ finally:
     finally:
         if os.path.exists(bootstrap_file):
             os.remove(bootstrap_file)
+        if res_stage and os.path.isdir(res_stage):
+            shutil.rmtree(res_stage, ignore_errors=True)
 
     if result is not None and result.returncode == 0:
         if installer == "none":
@@ -959,6 +1019,18 @@ finally:
             typer.secho(f"❌ Signing {what} {detail}", fg=typer.colors.RED)
             raise typer.Exit(code=1)
 
+    def _prune_scratch() -> None:
+        if keep_build:
+            return
+        for folder in (stage_dir, os.path.join(build_root, "installer"), os.path.join(build_root, "icons"), work_dir, spec_dir):
+            if os.path.isdir(folder):
+                shutil.rmtree(folder, ignore_errors=True)
+        try:
+            if os.path.isdir(build_root) and not os.listdir(build_root):
+                os.rmdir(build_root)
+        except OSError:
+            pass
+
     # 1. Sign the app itself (before it goes into an installer).
     if sys.platform == "darwin" and sign_identity and os.path.isdir(os.path.join(pyinstaller_dist, f"{app_name}.app")):
         _sign([installers.macos_sign_command(os.path.join(pyinstaller_dist, f"{app_name}.app"), sign_identity)], f"{app_name}.app")
@@ -976,6 +1048,7 @@ finally:
             stage_dir=pyinstaller_dist, work_dir=os.path.join(build_root, "installer"),
         )
     else:
+        _prune_scratch()
         if sys.platform in ("darwin", "win32") and not (sign_identity or sign_cert or sign_thumbprint):
             typer.secho("ℹ️ Unsigned build: Gatekeeper/SmartScreen will warn users (see --sign-identity / --sign-cert).", fg=typer.colors.YELLOW)
         return
@@ -989,11 +1062,56 @@ finally:
     if installer == "msi" and (sign_cert or sign_thumbprint):
         tool = installers.find_signtool() or "signtool"
         _sign([installers.windows_sign_command(detail, sign_cert, sign_thumbprint, signtool=tool)], os.path.basename(detail))
+    _prune_scratch()
     if not (sign_identity or sign_cert or sign_thumbprint):
         typer.secho("ℹ️ Unsigned installer: Gatekeeper/SmartScreen will warn users (see --sign-identity / --sign-cert).", fg=typer.colors.YELLOW)
     typer.secho(f"💿 Installer ready: {detail}", fg=typer.colors.GREEN)
     if update_url:
         typer.echo(f"   Publish it and update the manifest: lila desktop release --version {app_version} --base-url <download folder URL>")
+
+
+@app.command("clean")
+def clean_build(
+    dist: bool = typer.Option(False, "--dist", help="Also delete dist/ binaries and installers"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation"),
+):
+    """Remove intermediate desktop build artifacts (.lila/build/ and legacy *.spec/build/)."""
+    from lila.cli._prompts import ask_confirm, is_interactive
+
+    targets: List[str] = []
+    build_root = os.path.join(".lila", "build")
+    if os.path.exists(build_root):
+        targets.append(build_root)
+    if os.path.isdir("build") and not os.path.isfile(os.path.join("build", "__init__.py")):
+        targets.append("build")
+    for entry in sorted(os.listdir(".")):
+        if entry.endswith(".spec") or entry == "_desktop_entry.py":
+            targets.append(entry)
+    if dist and os.path.exists("dist"):
+        targets.append("dist")
+
+    if not targets:
+        typer.secho("✅ Workspace is already clean (no desktop build artifacts found).", fg=typer.colors.GREEN)
+        return
+
+    typer.secho("🧹 Artifacts to remove:", fg=typer.colors.CYAN)
+    for t in targets:
+        typer.echo(f"   • {t}")
+    if is_interactive(yes) and not ask_confirm("Proceed with cleanup?", default=True):
+        typer.echo("Cancelled.")
+        return
+
+    removed = 0
+    for t in targets:
+        try:
+            if os.path.isdir(t):
+                shutil.rmtree(t)
+            elif os.path.exists(t):
+                os.remove(t)
+            removed += 1
+        except OSError as exc:
+            typer.secho(f"⚠️ Could not remove {t}: {exc}", fg=typer.colors.YELLOW)
+    typer.secho(f"✅ Removed {removed} desktop build artifact(s).", fg=typer.colors.GREEN)
 
 
 @app.command("release")

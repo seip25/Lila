@@ -31,8 +31,9 @@ from typing import Any, Dict, Iterable, List, Optional, Union
 from markupsafe import Markup
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-# Same length as a real nonce: Content-Length never changes when swapping.
-PLACEHOLDER = "LilaCspNonce000000000000"
+# Random per-process placeholder (same 24-char length as a real nonce so
+# Content-Length stays stable and untrusted user content cannot forge it).
+PLACEHOLDER = secrets.token_urlsafe(18)
 PLACEHOLDER_BYTES = PLACEHOLDER.encode("ascii")
 
 DEFAULT_POLICY: Dict[str, List[str]] = {
@@ -138,11 +139,12 @@ class PureASGICSPMiddleware:
     matches the header. JSON/static responses are untouched.
     """
 
-    __slots__ = ("app", "config")
+    __slots__ = ("app", "config", "max_size")
 
-    def __init__(self, app: ASGIApp, csp: Any = True):
+    def __init__(self, app: ASGIApp, csp: Any = True, max_size: int = 5 * 1024 * 1024):
         self.app = app
         self.config = csp if isinstance(csp, CSPConfig) else CSPConfig(csp)
+        self.max_size = max(65_536, int(max_size))
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
         if scope["type"] != "http":
@@ -165,10 +167,23 @@ class PureASGICSPMiddleware:
 
         start: Optional[dict] = None
         chunks: List[bytes] = []
+        buffered_bytes = 0
         html = False
+        streamed = False
+
+        def _prepare_headers(is_head: bool, body_len: Optional[int]) -> list:
+            headers = [
+                (n, v) for n, v in start.get("headers", [])
+                if n.lower() not in (b"etag", self.config.header_name())
+                and not (n.lower() == b"content-length" and body_len is not None and not is_head)
+            ]
+            if body_len is not None and not is_head:
+                headers.append((b"content-length", str(body_len).encode()))
+            headers.append((self.config.header_name(), self.config.build(nonce, _dev_sources()).encode()))
+            return headers
 
         async def send_wrapper(message):
-            nonlocal start, html
+            nonlocal start, html, buffered_bytes, streamed
             if message["type"] == "http.response.start":
                 headers = message.get("headers", [])
                 content_type = b""
@@ -183,19 +198,30 @@ class PureASGICSPMiddleware:
                 start = message
                 return
             if message["type"] == "http.response.body" and html:
-                chunks.append(message.get("body", b""))
-                if message.get("more_body", False):
+                chunk = message.get("body", b"")
+                more = bool(message.get("more_body", False))
+                nonce_bytes = nonce.encode("ascii")
+                if streamed:
+                    await send({
+                        "type": "http.response.body",
+                        "body": chunk.replace(PLACEHOLDER_BYTES, nonce_bytes),
+                        "more_body": more,
+                    })
                     return
-                body = b"".join(chunks).replace(PLACEHOLDER_BYTES, nonce.encode("ascii"))
+                chunks.append(chunk)
+                buffered_bytes += len(chunk)
+                if more and buffered_bytes <= self.max_size:
+                    return
+                body = b"".join(chunks).replace(PLACEHOLDER_BYTES, nonce_bytes)
+                chunks.clear()
                 is_head = scope.get("method") == "HEAD"
-                headers = [
-                    (n, v) for n, v in start.get("headers", [])
-                    if n.lower() not in (b"etag", self.config.header_name())
-                    and not (n.lower() == b"content-length" and not is_head)
-                ]
-                if not is_head:
-                    headers.append((b"content-length", str(len(body)).encode()))
-                headers.append((self.config.header_name(), self.config.build(nonce, _dev_sources()).encode()))
+                if more:
+                    streamed = True
+                    headers = _prepare_headers(is_head=is_head, body_len=None)
+                    await send({**start, "headers": headers})
+                    await send({"type": "http.response.body", "body": body, "more_body": True})
+                    return
+                headers = _prepare_headers(is_head=is_head, body_len=len(body))
                 await send({**start, "headers": headers})
                 await send({"type": "http.response.body", "body": body, "more_body": False})
                 return

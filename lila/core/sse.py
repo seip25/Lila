@@ -169,33 +169,80 @@ class EventStream(StreamingResponse):
 
 
 class Channel:
-    """Named pub/sub channel for SSE subscribers (optionally addressed by key)."""
+    """Named pub/sub channel for SSE subscribers (optionally addressed by key).
+
+    Pass ``history=N`` (e.g. ``Channel("notifications", history=50)``) to keep
+    the last *N* events in a ring buffer so reconnecting clients sending
+    ``Last-Event-ID`` automatically receive missed messages.
+    """
 
     _channels: Dict[str, "Channel"] = {}
 
-    def __new__(cls, name: str, max_queue: int = 100):
+    def __new__(cls, name: str, max_queue: int = 100, history: int = 0):
         existing = cls._channels.get(name)
         if existing is not None:
+            if history > 0 and existing.history_size < history:
+                existing._resize_history(history)
             return existing
         obj = super().__new__(cls)
         cls._channels[name] = obj
         return obj
 
-    def __init__(self, name: str, max_queue: int = 100):
+    def __init__(self, name: str, max_queue: int = 100, history: int = 0):
         if getattr(self, "_ready", False):
             return
+        from collections import deque
+
         self.name = name
         self.max_queue = max_queue
+        self.history_size = max(0, int(history))
+        self._history = deque(maxlen=self.history_size) if self.history_size > 0 else None
+        self._seq = 0
         self._subscribers: Set[tuple] = set()  # (queue, key)
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._redis_started = False
         self._ready = True
 
+    def _resize_history(self, size: int) -> None:
+        from collections import deque
+
+        self.history_size = max(0, int(size))
+        existing = list(self._history) if self._history is not None else []
+        self._history = deque(existing, maxlen=self.history_size) if self.history_size > 0 else None
+
     @property
     def subscribers(self) -> int:
         return len(self._subscribers)
 
+    def _next_id(self) -> str:
+        self._seq += 1
+        return f"{_PROCESS_ID[:8]}-{self._seq}"
+
+    def _record_history(self, message: dict) -> None:
+        if self._history is not None and message.get("id") is not None:
+            self._history.append(message)
+
+    def _replay_since(self, last_id: str, key: Optional[str]) -> list:
+        if not last_id or self._history is None:
+            return []
+        items = list(self._history)
+        idx = -1
+        for i, msg in enumerate(items):
+            if str(msg.get("id")) == last_id:
+                idx = i
+                break
+        if idx < 0:
+            return []
+        replayed = []
+        for msg in items[idx + 1:]:
+            to = msg.get("to")
+            if to is not None and key != to:
+                continue
+            replayed.append(msg)
+        return replayed
+
     def _deliver(self, message: dict) -> int:
+        self._record_history(message)
         delivered = 0
         to = message.get("to")
         for queue, key in list(self._subscribers):
@@ -210,9 +257,18 @@ class Channel:
             delivered += 1
         return delivered
 
-    async def publish(self, data: Any = None, event: Optional[str] = None, to: Optional[str] = None) -> int:
+    async def publish(
+        self,
+        data: Any = None,
+        event: Optional[str] = None,
+        to: Optional[str] = None,
+        event_id: Optional[str] = None,
+    ) -> int:
         """Sends to every subscriber (or only to ``key == to``). Returns local deliveries."""
-        message = {"event": event, "data": data, "to": to}
+        eid = event_id
+        if eid is None and self._history is not None:
+            eid = self._next_id()
+        message = {"event": event, "data": data, "to": to, "id": eid}
         delivered = self._deliver(message)
         await self._publish_redis(message)
         return delivered
@@ -222,13 +278,29 @@ class Channel:
         self._ensure_redis()
         queue: asyncio.Queue = asyncio.Queue(maxsize=self.max_queue)
         entry = (queue, key)
+        last_event_id = ""
+        try:
+            last_event_id = (
+                request.headers.get("last-event-id")
+                or request.query_params.get("last_event_id")
+                or ""
+            ).strip()
+        except Exception:
+            pass
+        missed = self._replay_since(last_event_id, key) if last_event_id else []
 
         async def source():
             self._subscribers.add(entry)
             try:
+                for old in missed:
+                    yield {"event": old.get("event"), "data": old.get("data"), "id": old.get("id")}
                 while True:
                     message = await queue.get()
-                    yield {"event": message.get("event"), "data": message.get("data")}
+                    yield {
+                        "event": message.get("event"),
+                        "data": message.get("data"),
+                        "id": message.get("id"),
+                    }
             finally:
                 self._subscribers.discard(entry)
 

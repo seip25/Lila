@@ -34,6 +34,7 @@ FRAMEWORK_SCHEMA = [
     # Cache
     ("CACHE_DRIVER",         "str",  "memory"),
     ("CACHE_DIR",            "str",  "app/cache/data"),
+    ("CACHE_SQLITE_PATH",    "str",  ""),
     ("CACHE_MAX_ITEMS",      "int",  10000),
     ("CACHE_DEFAULT_TTL",    "int",  300),
     ("MODEL_CACHE_TTL",      "int",  5),
@@ -41,19 +42,43 @@ FRAMEWORK_SCHEMA = [
     ("REDIS_PORT",           "int",  6379),
     ("REDIS_PASSWORD",       "str",  ""),
     ("REDIS_URL",            "str",  ""),
+    # Security, proxy, sessions & admin
+    ("TRUSTED_PROXIES",      "str",  "127.0.0.1,::1"),
+    ("POWERED_BY_HEADER",    "bool", True),
+    ("SESSION_SERVER_SIDE",  "bool", False),
+    ("ADMIN_2FA",            "bool", True),
+    # Storage (local or S3-compatible)
+    ("STORAGE_DRIVER",       "str",  "local"),
+    ("S3_BUCKET",            "str",  ""),
+    ("S3_REGION",            "str",  ""),
+    ("S3_ENDPOINT_URL",      "str",  ""),
+    ("S3_ACCESS_KEY_ID",     "str",  ""),
+    ("S3_SECRET_ACCESS_KEY", "str",  ""),
+    ("S3_PREFIX",            "str",  "uploads/"),
+    ("S3_PUBLIC_URL",        "str",  ""),
+    ("S3_PRESIGN_SECONDS",   "int",  3600),
     # Static
     ("STATIC_CACHE_MAX_AGE", "int",  86400),
-    # Logging
+    # Logging & observability
     ("LILA_LOG_DIR",         "str",  ""),
     ("LILA_ACCESS_LOG",      "bool", False),
     ("LILA_LOG_LEVEL",       "str",  ""),
+    ("METRICS_TOKEN",        "str",  ""),
+    ("METRICS_OTP",          "bool", False),
+    ("OTEL_ENABLED",         "bool", False),
+    # Tasks & scheduler
+    ("TASKS_IN_PROCESS",     "bool", True),
+    ("TASK_CONCURRENCY",     "int",  2),
+    ("TASK_KEEP_DONE_HOURS", "int",  24),
+    ("LILA_TASK_MODULES",    "str",  "app.,lila.,main"),
+    ("SCHEDULER_ENABLED",    "bool", True),
     # AI Providers
     ("OPENAI_API_KEY",       "str",  ""),
     ("OPENAI_MODEL",         "str",  "gpt-4o-mini"),
     ("DEEPSEEK_API_KEY",     "str",  ""),
     ("DEEPSEEK_MODEL",       "str",  "deepseek-chat"),
     ("GEMINI_API_KEY",       "str",  ""),
-    ("GEMINI_MODEL",         "str",  "gemini-2.0-flash"),
+    ("GEMINI_MODEL",         "str",  "gemini-2.5-flash"),
     # Database
     ("DB_TYPE",              "str",  "sqlite"),
     ("DB_NAME",              "str",  "lila"),
@@ -70,6 +95,7 @@ FRAMEWORK_SCHEMA = [
     ("SMTP_TLS",             "bool", True),
     ("SMTP_SSL",             "bool", False),
     ("SMTP_FROM",            "str",  "noreply@lila.local"),
+    ("MAIL_RETRIES",         "int",  3),
     # OAuth
     ("GOOGLE_CLIENT_ID",     "str",  ""),
     ("GOOGLE_CLIENT_SECRET", "str",  ""),
@@ -80,6 +106,8 @@ FRAMEWORK_SCHEMA = [
     # Performance / runtime
     ("CACHE_MAX_MB",         "int",  64),
     ("TAILWIND_MODE",        "str",  "auto"),
+    ("JINJA_BYTECODE_CACHE", "bool", True),
+    ("LILA_DEV_RELOAD",      "bool", False),
     ("LOG_RETENTION_DAYS",   "int",  30),
     ("LILA_SERVER",          "str",  "uvicorn"),
     ("TITLE_TEMPLATE",       "str",  "{title} - {project}"),
@@ -90,6 +118,7 @@ FRAMEWORK_SCHEMA = [
     ("LILA_AUTO_MIGRATE",          "bool", False),
     ("LILA_MIGRATE_BACKUP",        "bool", True),
     ("LILA_MIGRATE_BACKUP_KEEP",   "int",  10),
+    ("DESKTOP_EXCLUDE",            "str",  ""),
     ("DESKTOP_MENU",               "bool", True),
     ("DESKTOP_MENU_LANG",          "str",  ""),
     ("DESKTOP_PREFERENCES_URL",    "str",  ""),
@@ -102,14 +131,16 @@ FRAMEWORK_SCHEMA = [
     ("DESKTOP_LAN",                "bool", False),
     ("DESKTOP_LAN_PORT",           "int",  0),
     ("DESKTOP_LAN_OTP_TTL",        "int",  300),
+    ("DESKTOP_LAN_OTP_SINGLE_USE", "bool", False),
     ("DESKTOP_LAN_ALLOW",          "str",  ""),
     ("DESKTOP_LAN_DENY",           "str",  ""),
 ]
 
 # Allowed values / formats checked by validate_settings() (and `lila doctor`).
 _CHOICES = {
-    "CACHE_DRIVER": ("memory", "redis", "file"),
-    "DB_TYPE": ("sqlite", "sqlite3", "mysql", "postgresql", "postgres"),
+    "CACHE_DRIVER": ("memory", "sqlite", "redis", "file"),
+    "DB_TYPE": ("sqlite", "sqlite3", "mysql", "mariadb", "postgresql", "postgres", "psgr"),
+    "STORAGE_DRIVER": ("local", "s3"),
     "TAILWIND_MODE": ("auto", "build", "play"),
     "LILA_SERVER": ("uvicorn", "granian"),
     "LILA_LOG_LEVEL": ("debug", "info", "warning", "error", "critical"),
@@ -159,8 +190,12 @@ def validate_settings(environ: Optional[dict] = None) -> tuple:
     if app_url.startswith("http://") and not debug and "localhost" not in app_url and "127.0.0.1" not in app_url:
         warnings.append("APP_URL uses http:// in production: cookies will not be marked Secure.")
     workers = str(env.get("WORKERS", "1") or "1").strip()
-    if workers not in ("1", "") and str(env.get("CACHE_DRIVER", "memory")).lower() != "redis":
-        warnings.append(f"WORKERS={workers} with CACHE_DRIVER=memory: sessions/rate limits are per worker.")
+    driver = str(env.get("CACHE_DRIVER", "memory") or "memory").lower()
+    if workers not in ("1", "") and driver == "memory":
+        warnings.append(
+            f"WORKERS={workers} with CACHE_DRIVER=memory: cache/rate limits are per worker "
+            "(use CACHE_DRIVER=sqlite for zero-infra shared cache or CACHE_DRIVER=redis)."
+        )
     return errors, warnings
 
 # Defaults that must never be accepted as a real signing key.

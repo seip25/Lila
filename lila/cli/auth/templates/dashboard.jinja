@@ -59,6 +59,37 @@
                 </h3>
                 <p class="text-sm text-slate-500 dark:text-slate-400">{{ user.email }}</p>
             </x-card>
+
+            <!-- Account Security / Google Authenticator 2FA Status -->
+            <x-card class="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h4 class="text-base font-bold text-slate-800 dark:text-slate-100">
+                            🔐 {{ translate['two_factor_auth'] | default('Two-Factor Authentication (Google Authenticator)') }}
+                        </h4>
+                        {% if two_factor and two_factor.enabled %}
+                        <x-badge color="success">{{ translate['enabled'] | default('Active') }}</x-badge>
+                        {% else %}
+                        <x-badge color="warning">{{ translate['disabled'] | default('Off') }}</x-badge>
+                        {% endif %}
+                    </div>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        {% if two_factor and two_factor.enabled %}
+                            {{ translate['two_factor_active_desc'] | default('Your account is protected with Google Authenticator.') }}
+                            ({{ two_factor.backup_codes_remaining | default(0) }} {{ translate['recovery_codes_left'] | default('recovery codes left') }})
+                        {% else %}
+                            {{ translate['two_factor_off_desc'] | default('Add an extra layer of protection to your account with Google Authenticator.') }}
+                        {% endif %}
+                    </p>
+                </div>
+                <a href="/profile#security-2fa" class="btn btn-primary text-xs px-4 py-2 text-center flex-shrink-0">
+                    {% if two_factor and two_factor.enabled %}
+                        {{ translate['manage_2fa'] | default('Manage 2FA') }}
+                    {% else %}
+                        {{ translate['enable_2fa'] | default('Enable 2FA') }}
+                    {% endif %}
+                </a>
+            </x-card>
         </main>
     </div>
 </div>

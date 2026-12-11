@@ -242,6 +242,7 @@ class _LeaderLock:
             if os.name == "nt":
                 import msvcrt
 
+                fh.seek(0)
                 msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl
@@ -270,12 +271,12 @@ async def _scheduler_loop() -> None:
     _lock = _LeaderLock(os.path.join(os.path.dirname(system_db.system_db_path()), "scheduler.lock"))
     while not _lock.acquire():
         await asyncio.sleep(30)  # another worker is the leader; retry in case it stops
+    running: Set[asyncio.Task] = set()
     try:
         runs = await asyncio.to_thread(last_runs)
         now = time.time()
         for job in _JOBS.values():
             job.schedule_next((runs.get(job.name) or {}).get("last_run"), now)
-        running: Set[asyncio.Task] = set()
         while True:
             now = time.time()
             for job in list(_JOBS.values()):
@@ -290,6 +291,10 @@ async def _scheduler_loop() -> None:
             upcoming = min((j.next_run for j in _JOBS.values()), default=now + 30)
             await asyncio.sleep(max(0.5, min(30.0, upcoming - time.time())))
     finally:
+        for task_obj in list(running):
+            task_obj.cancel()
+        if running:
+            await asyncio.gather(*list(running), return_exceptions=True)
         _lock.release()
 
 

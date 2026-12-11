@@ -428,6 +428,31 @@ page = await Product.paginate_async(page=2, per_page=20, order_by=&quot;name&quo
       </div>
       <p class="text-sm">Operators: <code>ne</code>, <code>gt</code>, <code>gte</code>, <code>lt</code>, <code>lte</code>, <code>in</code>, <code>not_in</code>, <code>like</code>, <code>ilike</code>, <code>contains</code>, <code>startswith</code>, <code>endswith</code>, <code>isnull</code>. <code>per_page</code> is capped by <code>max_per_page=100</code>. In a template: <code>{{ pagination(page) }}</code> renders the links (keeps the other query parameters).</p>
       <p class="text-sm">Reads use SQLAlchemy Core and return dicts directly (no ORM objects, ≈1.8× faster for large lists) and never select <code>__private_fields__</code>. Results are copies, so mutating them never changes the read cache. On SQLite, writes of one process are queued behind a lock (single writer) and reads stay concurrent.</p>
+
+      <h3 class="mt-8">Lifecycle Hooks, Bulk Operations &amp; Cursor Pagination</h3>
+      <div class="bg-gray-900 rounded-lg shadow-2xl font-mono text-sm overflow-hidden mb-6 mt-4">
+        <div class="editor-content bg-gray-900 dark:bg-black">
+          <pre><code class="language-python">class Product(BaseModel):
+    __tablename__ = "products"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(120), nullable=False)
+    slug = Column(String(160), unique=True, nullable=False)
+
+    @classmethod
+    async def before_insert(cls, data: dict) -> dict:
+        data.setdefault("slug", data["name"].lower().replace(" ", "-"))
+        return data
+
+# Bulk write helpers (single transaction)
+await Product.bulk_insert_async([{"name": "Chair"}, {"name": "Lamp"}])
+await Product.upsert_async({"slug": "chair", "name": "Ergonomic Chair"}, conflict_fields=["slug"])
+await Product.bulk_update_async([{"id": 1, "name": "Updated"}])
+
+# Keyset / cursor pagination (O(1) on large tables)
+page = await Product.cursor_paginate_async(cursor=None, limit=25, order_by="id", desc=True)
+# {"items": [...], "next_cursor": "...", "has_more": True}</code></pre>
+        </div>
+      </div>
     </article>
   </main>
   <script src="../js/highlight.min.js"></script>

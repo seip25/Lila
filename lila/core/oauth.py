@@ -4,10 +4,14 @@ fully asynchronous token exchange, auto-mounted routes, and user synchronization
 """
 
 import asyncio
+import base64
+import hashlib
+import html as _html
 import secrets
 import urllib.parse
 import urllib.request
 from typing import Optional, Dict, Any, List, Type
+from markupsafe import Markup
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 from lila.core.config import ENV_CONFIG
@@ -85,8 +89,21 @@ class OAuth:
     def register_provider(cls, name: str, config: dict) -> None:
         cls.PROVIDERS[name.lower()] = config
 
+    @staticmethod
+    def _pkce_pair() -> tuple[str, str]:
+        verifier = secrets.token_urlsafe(48)
+        digest = hashlib.sha256(verifier.encode("ascii")).digest()
+        challenge = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+        return verifier, challenge
+
     @classmethod
-    def get_auth_url(cls, provider: str, redirect_uri: str, state: str) -> Optional[str]:
+    def get_auth_url(
+        cls,
+        provider: str,
+        redirect_uri: str,
+        state: str,
+        code_challenge: Optional[str] = None,
+    ) -> Optional[str]:
         conf = cls.PROVIDERS.get(provider.lower())
         if not conf:
             return None
@@ -98,17 +115,25 @@ class OAuth:
             "scope": conf["scope"],
             "state": state,
         }
-        if provider == "google":
+        if code_challenge and provider.lower() in ("google", "discord"):
+            params["code_challenge"] = code_challenge
+            params["code_challenge_method"] = "S256"
+        if provider.lower() == "google":
             params["access_type"] = "offline"
             params["prompt"] = "consent"
         return f"{conf['auth_url']}?{urllib.parse.urlencode(params)}"
 
     @classmethod
     async def exchange_code(
-        cls, provider: str, code: str, redirect_uri: str
+        cls,
+        provider: str,
+        code: str,
+        redirect_uri: str,
+        code_verifier: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Asynchronously exchanges authorization code for normalized user profile."""
-        conf = cls.PROVIDERS.get(provider.lower())
+        p_key = provider.lower()
+        conf = cls.PROVIDERS.get(p_key)
         if not conf:
             return None
 
@@ -116,18 +141,21 @@ class OAuth:
         client_secret = ENV_CONFIG.get(conf["client_secret_env"], "")
 
         def _do_http():
-            post_data = urllib.parse.urlencode({
+            token_payload = {
                 "client_id": client_id,
                 "client_secret": client_secret,
                 "code": code,
                 "redirect_uri": redirect_uri,
                 "grant_type": "authorization_code",
-            }).encode("utf-8")
+            }
+            if code_verifier and p_key in ("google", "discord"):
+                token_payload["code_verifier"] = code_verifier
+            post_data = urllib.parse.urlencode(token_payload).encode("utf-8")
 
             headers = {
                 "Content-Type": "application/x-www-form-urlencoded",
                 "Accept": "application/json",
-                "User-Agent": "Lila-Framework-2.0",
+                "User-Agent": "Lila-Framework",
             }
             req = urllib.request.Request(conf["token_url"], data=post_data, headers=headers)
             with urllib.request.urlopen(req, timeout=10) as resp:
@@ -139,48 +167,53 @@ class OAuth:
 
             user_headers = {
                 "Authorization": f"Bearer {access_token}",
-                "User-Agent": "Lila-Framework-2.0",
+                "User-Agent": "Lila-Framework",
                 "Accept": "application/json",
             }
             user_req = urllib.request.Request(conf["userinfo_url"], headers=user_headers)
             with urllib.request.urlopen(user_req, timeout=10) as user_resp:
                 raw_user = orjson_loads(user_resp.read())
 
-            # Normalization
-            if provider == "google":
+            # Normalization (fail-closed on email_verified to prevent account takeover)
+            if p_key == "google":
                 return {
                     "provider": "google",
                     "id": str(raw_user.get("id")),
                     "email": raw_user.get("email"),
-                    "email_verified": bool(raw_user.get("verified_email", True)),
+                    "email_verified": bool(raw_user.get("verified_email", False)),
                     "name": raw_user.get("name") or raw_user.get("email", "").split("@")[0],
                     "avatar_url": raw_user.get("picture"),
                 }
-            elif provider == "github":
-                email = raw_user.get("email")
+            elif p_key == "github":
+                email = None
                 verified = False
-                if not email and "emails_url" in conf:
-                    # Fetch primary verified email
+                if "emails_url" in conf:
                     try:
                         em_req = urllib.request.Request(conf["emails_url"], headers=user_headers)
                         with urllib.request.urlopen(em_req, timeout=10) as em_resp:
                             emails = orjson_loads(em_resp.read())
-                            for em in emails:
-                                if em.get("primary") and em.get("verified"):
-                                    email = em.get("email")
+                            if isinstance(emails, list):
+                                primary_verified = next(
+                                    (e for e in emails if e.get("primary") and e.get("verified")), None
+                                )
+                                any_verified = next((e for e in emails if e.get("verified")), None)
+                                chosen = primary_verified or any_verified
+                                if chosen and chosen.get("email"):
+                                    email = chosen["email"]
                                     verified = True
-                                    break
                     except Exception:
                         pass
+                if not email:
+                    email = raw_user.get("email")
                 return {
                     "provider": "github",
                     "id": str(raw_user.get("id")),
                     "email": email or f"{raw_user.get('login')}@users.noreply.github.com",
-                    "email_verified": verified or bool(email),
+                    "email_verified": verified,
                     "name": raw_user.get("name") or raw_user.get("login"),
                     "avatar_url": raw_user.get("avatar_url"),
                 }
-            elif provider == "discord":
+            elif p_key == "discord":
                 user_id = str(raw_user.get("id"))
                 avatar_hash = raw_user.get("avatar")
                 avatar_url = (
@@ -192,7 +225,7 @@ class OAuth:
                     "provider": "discord",
                     "id": user_id,
                     "email": raw_user.get("email"),
-                    "email_verified": bool(raw_user.get("verified", True)),
+                    "email_verified": bool(raw_user.get("verified", False)),
                     "name": raw_user.get("global_name") or raw_user.get("username"),
                     "avatar_url": avatar_url,
                 }
@@ -238,13 +271,14 @@ class OAuth:
             providers = active or ["google", "github"]
 
         custom_icons = custom_icons or {}
+        safe_prefix_label = _html.escape(str(label_prefix or "Continue with"))
         html_parts = ['<div class="flex flex-col gap-2.5 w-full">']
 
         for p in providers:
             p_key = p.lower()
-            name = cls.PROVIDERS.get(p_key, {}).get("name", p.title())
+            name = _html.escape(str(cls.PROVIDERS.get(p_key, {}).get("name", p.title())))
             icon_svg = custom_icons.get(p_key) or BUILTIN_SVGS.get(p_key, "")
-            href = f"{prefix}/{p_key}"
+            href = _html.escape(f"{prefix}/{p_key}", quote=True)
 
             btn = (
                 f'<a href="{href}" data-no-router '
@@ -252,12 +286,12 @@ class OAuth:
                 f'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 '
                 f'hover:bg-slate-50 dark:hover:bg-slate-800/80 font-semibold text-sm '
                 f'text-slate-700 dark:text-slate-200 transition-all shadow-sm cursor-pointer">'
-                f'{icon_svg}<span>{label_prefix} {name}</span></a>'
+                f'{icon_svg}<span>{safe_prefix_label} {name}</span></a>'
             )
             html_parts.append(btn)
 
         html_parts.append("</div>")
-        return "".join(html_parts)
+        return Markup("".join(html_parts))
 
     @classmethod
     def mount_routes(
@@ -276,22 +310,24 @@ class OAuth:
                 return RedirectResponse(login_url)
 
             state = secrets.token_urlsafe(32)
+            verifier, challenge = cls._pkce_pair()
             # Determine base redirect_uri
             base_url = str(ENV_CONFIG.get("APP_URL") or str(request.base_url)).rstrip("/")
             route_prefix = str(getattr(router, "prefix", "") or "").rstrip("/")
             callback_uri = f"{base_url}{route_prefix}/auth/{p}/callback"
 
-            auth_url = cls.get_auth_url(p, callback_uri, state)
+            auth_url = cls.get_auth_url(p, callback_uri, state, code_challenge=challenge)
             if not auth_url:
                 return RedirectResponse(login_url)
 
             response = RedirectResponse(auth_url)
+            is_https = str(ENV_CONFIG.get("APP_URL", "") or "").lower().startswith("https://")
             response.set_cookie(
                 f"_oauth_state_{p}",
-                state,
+                f"{state}.{verifier}",
                 max_age=600,
                 httponly=True,
-                secure=str(ENV_CONFIG.get("APP_URL", "") or "").lower().startswith("https://"),
+                secure=is_https,
                 samesite="lax",
                 path="/",
             )
@@ -305,7 +341,11 @@ class OAuth:
 
             code = request.query_params.get("code")
             state = request.query_params.get("state")
-            cookie_state = request.cookies.get(f"_oauth_state_{p}")
+            raw_cookie = request.cookies.get(f"_oauth_state_{p}") or ""
+            if "." in raw_cookie:
+                cookie_state, code_verifier = raw_cookie.split(".", 1)
+            else:
+                cookie_state, code_verifier = raw_cookie, None
 
             if not code or not state or not cookie_state or not secrets.compare_digest(state, cookie_state):
                 return RedirectResponse(f"{login_url}?error=invalid_state")
@@ -314,10 +354,10 @@ class OAuth:
             route_prefix = str(getattr(router, "prefix", "") or "").rstrip("/")
             callback_uri = f"{base_url}{route_prefix}/auth/{p}/callback"
 
-            profile = await cls.exchange_code(p, code, callback_uri)
+            profile = await cls.exchange_code(p, code, callback_uri, code_verifier=code_verifier)
             if not profile or not profile.get("email"):
                 return RedirectResponse(f"{login_url}?error=oauth_failed")
-            if not profile.get("email_verified", True):
+            if not profile.get("email_verified", False):
                 return RedirectResponse(f"{login_url}?error=email_not_verified")
             profile["email"] = str(profile["email"]).strip().lower()
 

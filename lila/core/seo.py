@@ -28,6 +28,23 @@ def _request_from(args, kwargs):
     return None
 
 
+_NON_LOCALE_DICT_KEYS = frozenset({"jsonld", "json_ld", "meta", "extra_meta"})
+
+
+def _is_locale_map(key: str, value: Any) -> bool:
+    if not isinstance(value, dict) or not value:
+        return False
+    if key in _NON_LOCALE_DICT_KEYS:
+        return False
+    if "@context" in value or "@type" in value:
+        return False
+    return all(
+        isinstance(k, str) and 2 <= len(k) <= 5 and k.replace("-", "").replace("_", "").isalpha()
+        and isinstance(v, str)
+        for k, v in value.items()
+    )
+
+
 def seo(**metadata):
     """Decorator injecting ``request.state.seo`` and the template ``seo`` object."""
 
@@ -44,13 +61,13 @@ def seo(**metadata):
                     pass
             merged.update(metadata)
             if request is not None:
-                # Resolve per-language dictionaries at request time.
+                # Resolve per-language dictionaries at request time without flattening jsonld/meta.
                 try:
                     from lila.core.translate import Translate
 
                     lang = Translate.lang(request)
                     for key, value in list(merged.items()):
-                        if isinstance(value, dict):
+                        if _is_locale_map(key, value):
                             merged[key] = value.get(lang) or value.get("en") or next(iter(value.values()), "")
                 except Exception:
                     pass

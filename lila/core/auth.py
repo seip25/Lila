@@ -74,13 +74,23 @@ class PasswordHasher:
                     return False
             return False
 
-        # Scrypt hash
+        # Scrypt hash ($scrypt$ln=14,r=8,p=1$<salt>$<hash>)
         if hashed.startswith("$scrypt$"):
             try:
                 parts = hashed.split("$")
+                params = {}
+                for kv in parts[2].split(","):
+                    if "=" in kv:
+                        k, v = kv.split("=", 1)
+                        params[k.strip()] = int(v.strip())
+                ln = params.get("ln", 14)
+                r = params.get("r", 8)
+                p = params.get("p", 1)
+                if not (8 <= ln <= 20 and 1 <= r <= 64 and 1 <= p <= 16):
+                    return False
                 salt = base64.b64decode(parts[3])
                 expected = base64.b64decode(parts[4])
-                derived = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1)
+                derived = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=(1 << ln), r=r, p=p)
                 return secrets.compare_digest(derived, expected)
             except Exception:
                 return False
@@ -103,6 +113,8 @@ class PasswordHasher:
 
     @classmethod
     def needs_rehash(cls, hashed: str) -> bool:
+        if not hashed:
+            return True
         if HAS_ARGON2 and _argon2 is not None:
             if not hashed.startswith("$argon2"):
                 return True
@@ -110,7 +122,8 @@ class PasswordHasher:
                 return _argon2.check_needs_rehash(hashed)
             except Exception:
                 return True
-        return False
+        # Without Argon2, still upgrade legacy sha256 hashes to scrypt.
+        return not hashed.startswith("$scrypt$")
 
 
 class JWT:
@@ -160,13 +173,30 @@ class JWT:
         jti = secrets.token_urlsafe(16)
         fam = family or secrets.token_urlsafe(12)
         refresh = JWT.encode({**data, "typ": "refresh", "jti": jti, "fam": fam}, minutes=refresh_days * 1440)
-        subject = str(data.get("user_id", data.get("sub", "")))
-        cls._store().execute(
+        subject = str(data.get("user_id", data.get("sub", "")) or "").strip()
+        store = cls._store()
+        store.execute(
             "INSERT INTO jwt_refresh (jti, family, subject, expires_at) VALUES (?, ?, ?, ?)",
             (jti, fam, subject, _time.time() + refresh_days * 86400),
         )
+        if secrets.randbelow(100) == 0:
+            try:
+                cls.prune()
+            except Exception:
+                pass
         return {"access_token": access, "refresh_token": refresh, "token_type": "bearer",
                 "expires_in": access_minutes * 60}
+
+    @classmethod
+    async def issue_pair_async(
+        cls,
+        payload: dict,
+        access_minutes: int = 15,
+        refresh_days: int = 30,
+        family: Optional[str] = None,
+    ) -> dict:
+        """Non-blocking variant of ``issue_pair`` for async routes."""
+        return await asyncio.to_thread(cls.issue_pair, payload, access_minutes, refresh_days, family)
 
     @classmethod
     def refresh(cls, refresh_token: str, access_minutes: int = 15, refresh_days: int = 30) -> Optional[dict]:
@@ -208,7 +238,10 @@ class JWT:
     @classmethod
     def revoke_user(cls, subject: Any) -> int:
         """Revokes every refresh token of a user (password change, "log out everywhere")."""
-        return cls._store().execute("UPDATE jwt_refresh SET revoked = 1 WHERE subject = ?", (str(subject),)).rowcount
+        clean = str(subject or "").strip()
+        if not clean:
+            return 0
+        return cls._store().execute("UPDATE jwt_refresh SET revoked = 1 WHERE subject = ?", (clean,)).rowcount
 
     @classmethod
     def prune(cls) -> int:
@@ -217,14 +250,20 @@ class JWT:
         return cls._store().execute("DELETE FROM jwt_refresh WHERE expires_at < ?", (_time.time(),)).rowcount
 
     @staticmethod
+    def _strip_bearer(token_str: str) -> str:
+        clean = token_str.strip()
+        if clean.lower().startswith("bearer "):
+            return clean[7:].strip()
+        return clean
+
+    @staticmethod
     def decode(token_str: str, secret: Optional[str] = None) -> Optional[dict]:
         sec = secret or _get_secret()
         if not token_str:
             return None
-        if " " in token_str:
-            token_str = token_str.strip().split(" ", 1)[1]
+        clean = JWT._strip_bearer(str(token_str))
         try:
-            return jwt.decode(token_str, sec, algorithms=["HS256"])
+            return jwt.decode(clean, sec, algorithms=["HS256"])
         except (jwt.ExpiredSignatureError, jwt.InvalidTokenError, Exception):
             return None
 
@@ -241,9 +280,8 @@ def generate_token(name: str, value: Any = None, minutes: int = 1440) -> str:
 def get_token(token_str: str) -> Union[dict, JSONResponse]:
     sec = _get_secret()
     try:
-        if " " in token_str:
-            token_str = token_str.strip().split(" ", 1)[1]
-        payload = jwt.decode(token_str, sec, algorithms=["HS256"])
+        clean = JWT._strip_bearer(str(token_str))
+        payload = jwt.decode(clean, sec, algorithms=["HS256"])
         if payload.get("typ") == "refresh":
             return JSONResponse({"session": False, "message": "Refresh token cannot be used as access token"}, status_code=401)
         return payload

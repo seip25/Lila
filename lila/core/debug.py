@@ -303,8 +303,9 @@ class PureASGIDebugMiddleware:
             await self.app(scope, receive, send_wrapper)
         finally:
             elapsed_ms = (time.perf_counter() - start_time) * 1000.0
-            client = scope.get("client")
-            client_ip = client[0] if client else "unknown"
+            from lila.core.security import get_client_ip
+
+            client_ip = get_client_ip(scope)
 
             DebugStore.record({
                 "time": datetime.datetime.now().strftime("%H:%M:%S"),

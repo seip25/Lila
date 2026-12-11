@@ -17,19 +17,24 @@
           <img src="{{ public('img/lila-128.webp') }}" alt="Lila" width="56" height="56" class="bg-white p-1 rounded-2xl shadow-sm mb-3">
           <h3 class="text-2xl font-black bg-gradient-to-r from-lila-800 via-lila-700 to-lila-500 dark:from-[#e5c2ff] dark:via-lila-300 dark:to-indigo-400 bg-clip-text text-transparent">Lila Admin</h3>
           <p class="text-xs text-slate-400 dark:text-slate-500 uppercase tracking-widest font-bold mt-1">v2.0 Control Panel</p>
+          {% if require_2fa | default(true) %}
+          <span class="mt-2 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
+            🔒 Google Authenticator 2FA Protected
+          </span>
+          {% endif %}
         </div>
 
         <form id="loginForm" class="space-y-4">
           {{ csrf_input | safe }}
           <div>
-            <label class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-2">Username or Email</label>
+            <label for="user" class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-2">Username or Email</label>
             <input type="text" name="user" id="user" required minlength="2" maxlength="255" placeholder="admin" class="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300 transition-all text-slate-800 dark:text-slate-100 text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-2">Password</label>
+            <label for="password" class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-2">Password</label>
             <input type="password" name="password" id="password" required minlength="2" maxlength="255" placeholder="••••••••" class="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300 transition-all text-slate-800 dark:text-slate-100 text-sm" />
           </div>
-          <button type="submit" class="btn btn-primary w-full py-3 text-sm shadow-md mt-2">
+          <button type="submit" class="btn btn-primary w-full py-3 text-sm shadow-md mt-2 cursor-pointer">
             Sign In
           </button>
         </form>
@@ -39,23 +44,29 @@
 
   <script src="{{ public('js/lila-client.js') }}"{{ nonce_attr | default('') }}></script>
   <script{{ nonce_attr | default('') }}>
-    const ADMIN_PREFIX = {{ admin_prefix | default('/admin') | tojson }};
+    var ADMIN_PREFIX = {{ admin_prefix | default('/admin') | tojson }};
     document.getElementById("loginForm").addEventListener("submit", async function (event) {
       event.preventDefault();
-      const formData = Object.fromEntries(new FormData(event.target));
+      var formData = Object.fromEntries(new FormData(event.target));
       try {
-        const response = await Http(`${ADMIN_PREFIX}/login`, "POST", formData);
-        if (response.success) {
-          lila('toast', { title: 'Welcome', description: 'Redirecting to admin dashboard...', type: 'success' });
-          setTimeout(() => {
-            window.location.href = response.redirect || ADMIN_PREFIX;
-          }, 300);
+        var response = await Http(ADMIN_PREFIX + "/login", "POST", formData);
+        if (response && response.success) {
+          var nextUrl = response.redirect || ADMIN_PREFIX;
+          var msg = response.requires_2fa
+            ? (response.mode === "setup" ? "Set up Google Authenticator to continue..." : "Enter your 2FA code...")
+            : "Redirecting to admin dashboard...";
+          lila("toast", { title: response.requires_2fa ? "2FA Required" : "Welcome", description: msg, type: "success" });
+          setTimeout(function () {
+            window.location.href = nextUrl;
+          }, 250);
         } else {
           document.getElementById("password").value = "";
-          lila('toast', { title: 'Authentication Failed', description: response.message || 'Invalid credentials', type: 'error' });
+          lila("toast", { title: "Authentication Failed", description: (response && response.message) || "Invalid credentials", type: "error" });
         }
       } catch (error) {
-        lila('toast', { title: 'Error', description: error.message || 'Failed to sign in', type: 'error' });
+        document.getElementById("password").value = "";
+        var errMsg = (error && error.data && error.data.message) || (error && error.message) || "Failed to sign in";
+        lila("toast", { title: "Authentication Failed", description: errMsg, type: "error" });
       }
     });
   </script>

@@ -36,6 +36,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from lila.core.config import ENV_CONFIG, get_secret_key
+from lila.core.logger import Logger
 
 LAN_COOKIE_NAME = "lila_lan"
 PAIR_PATH = "/_lila/lan/pair"
@@ -47,7 +48,7 @@ OTP_LOCK_SECONDS = 300
 DEFAULT_OTP_TTL = 300
 LAN_SESSION_MAX_AGE = 43_200  # 12 hours
 
-_STATIC_ALWAYS_ALLOW = ("/public", "/js", "/css", "/img", "/build", "/fonts", "/favicon.ico")
+_STATIC_ALWAYS_ALLOW = ("/public", "/js", "/css", "/img", "/build", "/fonts", "/uploads", "/favicon.ico")
 
 _STATE_LOCK = threading.Lock()
 _LOCAL_PORT = 0
@@ -212,6 +213,7 @@ class DesktopLanGateway:
         self.desktop_token = os.environ.get("LILA_DESKTOP_TOKEN", "") if desktop_token is None else str(desktop_token)
         self.proxy_secret = proxy_secret or secrets.token_hex(24)
         self.bind_host = bind_host
+        self.single_use_otp = ENV_CONFIG.get_bool("DESKTOP_LAN_OTP_SINGLE_USE", False)
 
         self._lock = threading.Lock()
         self._otp = ""
@@ -416,7 +418,11 @@ class DesktopLanGateway:
             if time.time() > self._otp_expires_at:
                 return False
             expected = self._otp
-        return bool(expected) and hmac.compare_digest(clean, expected)
+            valid = bool(expected) and hmac.compare_digest(clean, expected)
+            if valid and self.single_use_otp:
+                self._otp = f"{secrets.randbelow(1_000_000):06d}"
+                self._otp_expires_at = time.time() + self.otp_ttl
+            return valid
 
     def _issue_lan_session(self, remote_ip: str, user_agent: str) -> str:
         sid = secrets.token_urlsafe(24)
@@ -643,29 +649,78 @@ class DesktopLanGateway:
                 + "\r\n"
             ).encode("latin-1")
             up_writer.write(rewritten_head)
-            if body_tail:
-                up_writer.write(body_tail)
-            await up_writer.drain()
-
+            transfer_enc = lower_headers.get("transfer-encoding", "").lower()
             if is_ws:
+                if body_tail:
+                    up_writer.write(body_tail)
+                await up_writer.drain()
                 await asyncio.gather(_pipe(reader, up_writer), _pipe(up_reader, writer))
                 return
 
-            # Forward any remaining request body (chunked or fixed Content-Length) before streaming response
-            transfer_enc = lower_headers.get("transfer-encoding", "").lower()
+            # Forward request body (RFC-compliant chunked framing or fixed Content-Length)
             if "chunked" in transfer_enc:
-                tail_has_end = b"\r\n0\r\n\r\n" in body_tail or body_tail.startswith(b"0\r\n\r\n")
-                chunk_buf = body_tail
-                while not tail_has_end:
-                    more = await asyncio.wait_for(reader.read(65_536), timeout=15.0)
-                    if not more:
+                await up_writer.drain()
+                buf_chunk = bytearray(body_tail)
+
+                async def _ensure_bytes(needed: int) -> bool:
+                    while len(buf_chunk) < needed:
+                        more = await asyncio.wait_for(reader.read(65_536), timeout=15.0)
+                        if not more:
+                            return False
+                        buf_chunk.extend(more)
+                    return True
+
+                async def _read_crlf_line() -> Optional[bytes]:
+                    while True:
+                        idx = buf_chunk.find(b"\r\n")
+                        if idx != -1:
+                            line = bytes(buf_chunk[: idx + 2])
+                            del buf_chunk[: idx + 2]
+                            return line
+                        if len(buf_chunk) > 8192:
+                            return None
+                        more = await asyncio.wait_for(reader.read(4096), timeout=15.0)
+                        if not more:
+                            return None
+                        buf_chunk.extend(more)
+
+                while True:
+                    size_line = await _read_crlf_line()
+                    if size_line is None:
                         break
-                    up_writer.write(more)
-                    await up_writer.drain()
-                    chunk_buf = (chunk_buf + more)[-16:]
-                    if b"\r\n0\r\n\r\n" in chunk_buf or chunk_buf.startswith(b"0\r\n\r\n"):
+                    size_token = size_line.split(b";", 1)[0].strip()
+                    try:
+                        chunk_size = int(size_token, 16)
+                    except ValueError:
                         break
+                    up_writer.write(size_line)
+                    if chunk_size == 0:
+                        # Forward optional trailers until empty CRLF line.
+                        while True:
+                            trailer = await _read_crlf_line()
+                            if trailer is None:
+                                break
+                            up_writer.write(trailer)
+                            if trailer == b"\r\n":
+                                break
+                        await up_writer.drain()
+                        break
+                    # Forward exact chunk_size + trailing CRLF.
+                    total_needed = chunk_size + 2
+                    while total_needed > 0:
+                        if not buf_chunk:
+                            if not await _ensure_bytes(1):
+                                total_needed = 0
+                                break
+                        take = min(len(buf_chunk), total_needed)
+                        up_writer.write(bytes(buf_chunk[:take]))
+                        del buf_chunk[:take]
+                        total_needed -= take
+                        await up_writer.drain()
             else:
+                if body_tail:
+                    up_writer.write(body_tail)
+                await up_writer.drain()
                 content_len = 0
                 if "content-length" in lower_headers:
                     try:
@@ -682,8 +737,10 @@ class DesktopLanGateway:
                     remaining_body -= len(chunk)
 
             await _pipe(up_reader, writer)
-        except Exception:
+        except (asyncio.TimeoutError, ConnectionResetError, BrokenPipeError):
             pass
+        except Exception as exc:
+            Logger.warning(f"LAN gateway proxy error: {exc}")
         finally:
             for w in (up_writer, writer):
                 if w is not None:

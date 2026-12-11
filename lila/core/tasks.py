@@ -193,11 +193,13 @@ async def run_one(worker_id: str = _WORKER_ID) -> Optional[str]:
     job = await asyncio.to_thread(_claim, worker_id)
     if job is None:
         return None
-    backoff = _REGISTRY[job["name"]].backoff if job["name"] in _REGISTRY else 5.0
+    backoff = 5.0
     from lila.core.telemetry import task_span
 
     try:
         func = resolve(job["name"])
+        if job["name"] in _REGISTRY:
+            backoff = _REGISTRY[job["name"]].backoff
         data = json.loads(job["payload"])
         with task_span(job["name"], job["id"]):
             if inspect.iscoroutinefunction(func):
@@ -208,6 +210,8 @@ async def run_one(worker_id: str = _WORKER_ID) -> Optional[str]:
                 )
         state = await asyncio.to_thread(_finish, job["id"], True)
     except Exception as exc:
+        if job["name"] in _REGISTRY:
+            backoff = _REGISTRY[job["name"]].backoff
         error = f"{type(exc).__name__}: {exc}\n{traceback.format_exc(limit=5)}"
         state = await asyncio.to_thread(_finish, job["id"], False, error, job["attempts"], job["max_attempts"], backoff)
         Logger.error(f"[Lila tasks] {job['name']} #{job['id']} failed ({state}): {exc}")
@@ -215,7 +219,7 @@ async def run_one(worker_id: str = _WORKER_ID) -> Optional[str]:
 
 
 class _Wake:
-    """Wakes idle consumers right after a task is queued in this process."""
+    """Wakes all idle consumers right after a task is queued in this process."""
 
     def __init__(self):
         self.loop: Optional[asyncio.AbstractEventLoop] = None
@@ -225,10 +229,16 @@ class _Wake:
         self.loop = asyncio.get_running_loop()
         self.event = asyncio.Event()
 
+    def _pulse(self):
+        old = self.event
+        self.event = asyncio.Event()
+        if old is not None:
+            old.set()
+
     def set_threadsafe(self):
         if self.loop is not None and self.event is not None and not self.loop.is_closed():
             try:
-                self.loop.call_soon_threadsafe(self.event.set)
+                self.loop.call_soon_threadsafe(self._pulse)
             except RuntimeError:
                 pass
 
@@ -250,11 +260,16 @@ async def _consumer(index: int) -> None:
         if state is not None:
             idle = 0.2
             continue
-        try:
-            await asyncio.wait_for(_WAKE.event.wait(), timeout=idle)
-        except asyncio.TimeoutError:
-            pass
-        _WAKE.event.clear()
+        ev = _WAKE.event
+        if ev is not None:
+            try:
+                await asyncio.wait_for(ev.wait(), timeout=idle)
+                idle = 0.2
+                continue
+            except asyncio.TimeoutError:
+                pass
+        else:
+            await asyncio.sleep(idle)
         idle = min(idle * 2, 2.0)  # 0.2s → 2s while the queue stays empty
 
 

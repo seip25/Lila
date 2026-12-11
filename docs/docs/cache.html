@@ -221,26 +221,32 @@ await Cache.clear_async()</code></pre>
                 </div>
             </div>
 
-            <h3>Cache Drivers & Configuration (v2.0)</h3>
+            <h3>Cache Drivers & Configuration (v2.0+)</h3>
             <p>
-                Lila v2.0 introduces a pluggable cache driver architecture. By default, it uses a high-performance <b>In-Memory LRU + TTL</b> cache, but you can effortlessly switch to <b>Redis</b> without code changes:
+                Lila uses a pluggable cache driver architecture: <b>In-Memory LRU + TTL</b> (fastest for 1 worker), <b>SQLite WAL + mmap</b> (zero-infrastructure shared cache across 2+ workers without Redis), <b>File</b> (persistent JSON fallback), and <b>Redis</b> (horizontal scaling &amp; pub/sub):
             </p>
             <pre><code class="language-python">from lila.core.cache import Cache
 
 # 1. Configured via .env:
-# CACHE_DRIVER="memory"  (Default, zero infrastructure)
-# CACHE_DRIVER="file"    (persistent JSON fallback in CACHE_DIR)
-# CACHE_DRIVER="redis"   (requires pip install "lila-framework[redis]")
+# CACHE_DRIVER="memory"  (Default, fastest for 1 worker)
+# CACHE_DRIVER="sqlite"  (Portable multi-worker shared cache: WAL + mmap, zero Redis)
+#   CACHE_SQLITE_PATH="app/cache/lila_cache.db"
+# CACHE_DRIVER="file"    (Persistent JSON fallback in CACHE_DIR)
+# CACHE_DRIVER="redis"   (Requires pip install "lila-framework[redis]")
 
 # 2. Or configured programmatically with options:
 Cache.configure(driver="memory", options={"max_items": 10000, "default_ttl": 300})
+Cache.configure(driver="sqlite", options={"path": "app/data/lila_cache.db", "default_ttl": 300})
 
 # If Redis is not installed or unreachable, Lila logs one notice and keeps
-# working on the in-memory cache (there is no "fallback" option to enable):
+# working on the in-memory cache:
 Cache.configure(driver="redis", options={"host": "127.0.0.1", "port": 6379})
 
 # Force a fresh configuration (re-reads CACHE_DRIVER from .env):
 Cache.configure()</code></pre>
+            <p class="text-sm text-slate-600 dark:text-slate-400">
+                <b>Multi-worker without Redis:</b> When running <code>lila run -w 2</code> (or more) on a single VPS without Redis, set <code>CACHE_DRIVER="sqlite"</code>. All workers share cache entries, rate-limit counters, 2FA replay windows, and large sessions atomically via SQLite WAL + memory-mapped I/O.
+            </p>
 
             <h3>Clearing the Cache</h3>
             <p>

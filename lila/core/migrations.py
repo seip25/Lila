@@ -262,6 +262,25 @@ def database_key(db) -> str:
     return f"{url.get_backend_name()}:{url.database or ''}"
 
 
+async def _drop_column_indexes_sqlite(conn, table: str, column: str, q) -> None:
+    """SQLite refuses DROP COLUMN while an explicit index still references it."""
+    if conn.dialect.name != "sqlite":
+        return
+
+    def _find_indexes(sync_conn):
+        insp = sa_inspect(sync_conn)
+        names = []
+        for ix in insp.get_indexes(table):
+            ix_name = ix.get("name") or ""
+            cols = ix.get("column_names") or []
+            if ix_name and not ix_name.startswith("sqlite_autoindex_") and column in cols:
+                names.append(ix_name)
+        return names
+
+    for ix_name in await conn.run_sync(_find_indexes):
+        await conn.execute(text(f"DROP INDEX IF EXISTS {q(ix_name)}"))
+
+
 async def rollback_async(db, plan: List[Dict[str, Any]], allow_destructive: bool = False) -> List[Dict[str, Any]]:
     """Undoes a rollback plan (newest first). Destructive steps need ``allow_destructive``."""
     if not db._connected or db.engine is None:
@@ -286,6 +305,7 @@ async def rollback_async(db, plan: List[Dict[str, Any]], allow_destructive: bool
             elif inverse == "rename_back":
                 await conn.execute(text(f"ALTER TABLE {q(table)} RENAME COLUMN {q(column)} TO {q(op['old'])}"))
             elif inverse == "drop_column":
+                await _drop_column_indexes_sqlite(conn, table, column, q)
                 await conn.execute(text(f"ALTER TABLE {q(table)} DROP COLUMN {q(column)}"))
             elif inverse == "drop_table":
                 await conn.execute(text(f"DROP TABLE IF EXISTS {q(table)}"))
@@ -347,6 +367,7 @@ async def apply_async(db, ops: List[Dict[str, Any]], drop_columns: bool = False,
                     index = next(ix for ix in metadata.tables[op["table"]].indexes if ix.name == op["index_name"])
                     await conn.run_sync(lambda sc, ix=index: ix.create(sc))
                 elif kind == "drop_column" and drop_columns:
+                    await _drop_column_indexes_sqlite(conn, op["table"], op["column"], q)
                     await conn.execute(text(f"ALTER TABLE {q(op['table'])} DROP COLUMN {q(op['column'])}"))
                 else:
                     continue

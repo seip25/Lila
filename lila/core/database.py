@@ -24,7 +24,8 @@ from lila.core.logger import Logger
 
 
 _WRITE_SQL = re.compile(
-    r"^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|TRUNCATE|VACUUM|ATTACH|DETACH|PRAGMA)\b",
+    r"^\s*(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|TRUNCATE|VACUUM|ATTACH|DETACH|PRAGMA)\b"
+    r"|^\s*WITH\b[\s\S]*?\b(?:INSERT|UPDATE|DELETE|REPLACE)\b",
     re.IGNORECASE,
 )
 
@@ -52,7 +53,11 @@ def _column_ddl(column, dialect) -> Optional[str]:
         return None
     if "DEFAULT" not in sql.upper() and default_value is not None:
         if isinstance(default_value, bool):
-            literal = "1" if default_value else "0"
+            dialect_name = getattr(dialect, "name", "").lower()
+            if dialect_name in ("postgresql", "postgres"):
+                literal = "TRUE" if default_value else "FALSE"
+            else:
+                literal = "1" if default_value else "0"
         elif isinstance(default_value, (int, float)):
             literal = str(default_value)
         elif isinstance(default_value, str):
@@ -191,7 +196,7 @@ class Database:
                 pragmas = (
                     "PRAGMA journal_mode=WAL;",
                     "PRAGMA synchronous=NORMAL;",
-                    "PRAGMA busy_timeout=5000;",
+                    "PRAGMA busy_timeout=30000;",
                     "PRAGMA cache_size=-4000;",
                     "PRAGMA foreign_keys=ON;",
                     "PRAGMA temp_store=MEMORY;",
@@ -505,6 +510,17 @@ class Database:
         if not self._connected:
             self.connect()
         is_write = bool(_WRITE_SQL.match(query))
+        if is_write and self.type == "sqlite" and self.is_async:
+            async with self.write_transaction() as session:
+                result = await session.execute(text(query), params or {})
+                rows = result.fetchall() if (return_rows and getattr(result, "returns_rows", False)) else None
+                row = result.fetchone() if (return_row and getattr(result, "returns_rows", False)) else None
+                if return_rows:
+                    return [dict(getattr(r, "_mapping", {})) for r in (rows or [])]
+                if return_row:
+                    return dict(getattr(row, "_mapping", {})) if row else None
+                return result
+
         async with self.engine.connect() as conn:
             result = await conn.execute(text(query), params or {})
             rows = None

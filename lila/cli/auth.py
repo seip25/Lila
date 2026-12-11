@@ -39,6 +39,7 @@ def _create_templates():
 
     templates = {
         "login.jinja":           read_file("cli/auth/templates/login.jinja"),
+        "two-factor.jinja":      read_file("cli/auth/templates/two-factor.jinja"),
         "register.jinja":        read_file("cli/auth/templates/register.jinja"),
         "forgot-password.jinja": read_file("cli/auth/templates/forgot-password.jinja"),
         "change-password.jinja": read_file("cli/auth/templates/change-password.jinja"),
@@ -90,6 +91,17 @@ REACT_PAGE_REPLACEMENTS = {
         (
             'return render(request=request, template="auth/login", csrf=True, title="sign_in")',
             f'return react_render(request, "Auth/Login", {{"providers": OAuth.configured_providers()}}, title="sign_in", {_RT})',
+        ),
+        (
+            """return render(
+        request=request,
+        template="auth/two-factor",
+        context={"email": pending.get("email", "")},
+        csrf=True,
+        title="two_factor_auth",
+        robots="noindex",
+    )""",
+            f'return react_render(request, "Auth/Login", {{"providers": [], "requires_2fa": True, "email": pending.get("email", "")}}, title="two_factor_auth", {_RT})',
         ),
     ],
     "register.py": [
@@ -161,7 +173,7 @@ def _create_react_pages():
 
     if not is_react_project():
         typer.secho("  ⚛️  React is not set up yet: running `lila react init --no-routes`...", fg=typer.colors.CYAN)
-        react_init(install=False, force=False, routes=False, js=False)
+        react_init(install=False, force=False, routes=False, js=False, yes=True)
     else:
         copy_ui(quiet=True)  # the pages use components/ui and @lila (missing files only)
     base = Path(package_root) / "cli" / "auth" / "react"
@@ -226,20 +238,21 @@ def _overwrite_user_model():
     typer.echo("  👤 User model updated with OAuth and Argon2/PasswordHasher (previous file backed up).")
 
 
-def _create_auth_model():
+def _create_auth_model(run_migrations: bool = True):
     model_path = Path(user_project_root) / "app/models/auth.py"
     content = read_file("cli/auth/models/auth.py")
     _write_with_backup(model_path, content)
 
-    # Plain migrations: never --refresh (that would drop existing users).
-    import subprocess
+    if run_migrations:
+        # Plain migrations: never --refresh (that would drop existing users).
+        import subprocess
 
-    result = subprocess.run([sys.executable, "-m", "lila.cli.migrations"], cwd=user_project_root)
-    if result.returncode != 0:
-        typer.secho(
-            "  ⚠️ Migrations did not finish successfully; run 'lila migrate' manually.",
-            fg=typer.colors.YELLOW,
-        )
+        result = subprocess.run([sys.executable, "-m", "lila.cli.migrations"], cwd=user_project_root)
+        if result.returncode != 0:
+            typer.secho(
+                "  ⚠️ Migrations did not finish successfully; run 'lila migrate' manually.",
+                fg=typer.colors.YELLOW,
+            )
     typer.echo("  🔐 LoginAttempt & PasswordResetToken models registered.")
 
 _TEMPLATES_HELP = "Generate Jinja2 auth templates (default: yes, no with --react)"
@@ -250,47 +263,76 @@ _REACT_HELP = "React (TypeScript) pages for login, register, forgot/reset passwo
 def default_auth(
     ctx: typer.Context,
     template: Optional[bool] = typer.Option(None, "--templates/--no-templates", help=_TEMPLATES_HELP),
-    routes: bool = typer.Option(True, "--routes/--no-routes", help="Generate auth and dashboard routes"),
-    react: bool = typer.Option(False, "--react", help=_REACT_HELP),
+    routes: Optional[bool] = typer.Option(None, "--routes/--no-routes", help="Generate auth and dashboard routes"),
+    react: Optional[bool] = typer.Option(None, "--react/--no-react", help=_REACT_HELP),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags"),
 ):
-    """Scaffold authentication system with OAuth 2.0, Argon2, and dashboard."""
+    """Scaffold authentication system with OAuth 2.0, Google Authenticator 2FA, Argon2, and dashboard."""
     if ctx.invoked_subcommand is None:
-        generate(template=template, routes=routes, react=react)
+        generate(template=template, routes=routes, react=react, yes=yes)
 
 
 @app.command()
 def generate(
     template: Optional[bool] = typer.Option(None, "--templates/--no-templates", help=_TEMPLATES_HELP),
-    routes: bool = typer.Option(True, "--routes/--no-routes", help="Generate auth and dashboard routes"),
-    react: bool = typer.Option(False, "--react", help=_REACT_HELP),
+    routes: Optional[bool] = typer.Option(None, "--routes/--no-routes", help="Generate auth and dashboard routes"),
+    react: Optional[bool] = typer.Option(None, "--react/--no-react", help=_REACT_HELP),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags"),
 ):
     """
-    Scaffold authentication system with OAuth 2.0, Argon2, and dashboard.
+    Scaffold authentication system with OAuth 2.0, Google Authenticator 2FA, Argon2, and dashboard.
     """
-    if template is None:
-        template = not react
     if not os.path.exists("main.py") or not os.path.exists("app"):
         typer.secho("❌ Error: Must run inside a Lila project root directory.", fg=typer.colors.RED)
         raise typer.Exit(code=1)
 
-    typer.secho("🔐 Generating Lila Auth 2.0...", fg=typer.colors.CYAN)
+    from lila.cli._prompts import ask_choice, ask_confirm, banner, is_interactive
+    from lila.cli.react import is_react_project
+
+    run_migrations = True
+    if is_interactive(yes) and template is None and routes is None and react is None:
+        banner("Lila Auth 2.0 Wizard", "Includes Login, Register, OAuth, Profile, and Google Authenticator 2FA.")
+        default_ui = "react" if is_react_project() else "jinja"
+        ui_choice = ask_choice(
+            "Frontend views to generate",
+            [
+                ("jinja", "Jinja2 server-rendered templates (resources/html/auth & authenticated)"),
+                ("react", "React TypeScript pages (resources/react/pages/Auth & Account)"),
+                ("both", "Both Jinja2 templates and React pages (routes will serve React)"),
+            ],
+            default=default_ui,
+        )
+        react = ui_choice in ("react", "both")
+        template = ui_choice in ("jinja", "both")
+        routes = ask_confirm("Generate auth routes, models, and link them in main.py?", default=True)
+        if routes:
+            run_migrations = ask_confirm("Run `lila migrate` now to sync user/2FA tables?", default=True)
+
+    react_enabled = bool(react)
+    routes_enabled = True if routes is None else bool(routes)
+    if template is None:
+        template = not react_enabled
+
+    typer.secho("🔐 Generating Lila Auth 2.0 (with Google Authenticator 2FA)...", fg=typer.colors.CYAN)
 
     if template:
         _create_templates()
 
-    if react:
+    if react_enabled:
         _create_react_pages()
 
-    if routes:
-        _create_auth_files(react=react)
-        _create_authenticated_files(react=react)
+    if routes_enabled:
+        _create_auth_files(react=react_enabled)
+        _create_authenticated_files(react=react_enabled)
         _overwrite_user_model()
-        _create_auth_model()
+        _create_auth_model(run_migrations=run_migrations)
         _create_routes()
 
-    typer.secho("✅ Auth 2.0 generated successfully! OAuth ready with Google, GitHub, and Discord.", fg=typer.colors.GREEN)
-    if react:
+    typer.secho("✅ Auth 2.0 generated successfully! OAuth + Google Authenticator 2FA ready.", fg=typer.colors.GREEN)
+    if react_enabled:
         typer.echo("   React pages: resources/react/pages/Auth/* and Account/* — run `lila react dev`.")
+    if routes_enabled and not run_migrations:
+        typer.echo("   Next step: run `lila migrate` to create/update auth tables.")
 
 def main():
     app()

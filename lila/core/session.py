@@ -20,7 +20,11 @@ from lila.core.responses import orjson_dumps, orjson_loads
 from lila.core.cache import Cache
 
 
-_SENSITIVE_KEYS = frozenset({"password", "password_hash", "hashed_password", "passwd"})
+_SENSITIVE_KEYS = frozenset({
+    "password", "password_hash", "hashed_password", "passwd",
+    "token", "access_token", "refresh_token", "secret", "api_key",
+    "private_key", "totp_secret", "totp_backup_codes",
+})
 _MAX_COOKIE_PAYLOAD = 3000
 
 
@@ -125,7 +129,16 @@ class Session:
             target_cookie = key or cookie_name
             val_bytes = _serialize_payload(payload_val)
             serializer = _get_session_serializer()
-            use_server_store = len(val_bytes) > _MAX_COOKIE_PAYLOAD
+            force_server = ENV_CONFIG.get_bool("SESSION_SERVER_SIDE", False)
+            use_server_store = force_server or len(val_bytes) > _MAX_COOKIE_PAYLOAD
+
+            # Clean up any previous server-side session id to prevent orphans on login/rotation.
+            if request is not None and hasattr(request, "cookies"):
+                prev_cookie = request.cookies.get(target_cookie)
+                if prev_cookie:
+                    prev_raw = _open_cookie(prev_cookie, None)
+                    if isinstance(prev_raw, str) and prev_raw.startswith("sid:"):
+                        await Cache.delete_async(f"session:{prev_raw[4:]}")
 
             if use_server_store:
                 session_id = secrets.token_urlsafe(32)
@@ -170,10 +183,15 @@ class Session:
     ) -> bool:
         """Async-compatible setter supporting both v2 and previous scaffold signatures."""
         # Allow Session.set(request, response, data=...) like the v2 docs.
+        req_obj = request
         if data is not None:
             value = data
+            if req_obj is None and hasattr(value_or_request, "cookies"):
+                req_obj = value_or_request
         elif hasattr(value_or_request, "cookies"):
             value = None
+            if req_obj is None:
+                req_obj = value_or_request
         else:
             value = value_or_request
         return await cls.set_async(
@@ -185,6 +203,7 @@ class Session:
             http_only=http_only,
             same_site=same_site,
             path=path,
+            request=req_obj,
             domain=domain,
         )
 
@@ -207,7 +226,7 @@ class Session:
         try:
             val_bytes = _serialize_payload(value)
             serializer = _get_session_serializer()
-            use_server_store = len(val_bytes) > _MAX_COOKIE_PAYLOAD
+            use_server_store = ENV_CONFIG.get_bool("SESSION_SERVER_SIDE", False) or len(val_bytes) > _MAX_COOKIE_PAYLOAD
 
             if use_server_store:
                 session_id = secrets.token_urlsafe(32)
@@ -334,9 +353,14 @@ class Session:
                         await Cache.delete_async(f"session:{raw_auth[4:]}")
 
         if response is not None and hasattr(response, "delete_cookie"):
-            response.delete_cookie(key=target_cookie, path=path, domain=domain)
+            is_secure = _default_secure()
+            response.delete_cookie(
+                key=target_cookie, path=path, domain=domain, secure=is_secure, httponly=True, samesite="lax"
+            )
             if target_cookie == "session":
-                response.delete_cookie(key="auth", path=path, domain=domain)
+                response.delete_cookie(
+                    key="auth", path=path, domain=domain, secure=is_secure, httponly=True, samesite="lax"
+                )
         return True
 
     @classmethod

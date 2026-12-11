@@ -23,6 +23,7 @@ from markupsafe import Markup
 from lila.core.config import get_base_path
 
 _cache: Dict[Tuple[str, float, tuple], dict] = {}
+_MAX_CACHE = 512
 _lock = threading.Lock()
 DEFAULT_WIDTHS = (480, 960, 1440)
 
@@ -57,9 +58,11 @@ def variants(src: str, widths: Iterable[int] = DEFAULT_WIDTHS, quality: int = 80
         if cached is not None:
             return cached
         try:
-            from PIL import Image
+            from PIL import Image, ImageOps
         except ImportError:
             result = {"src": public(clean), "srcset": [], "width": None, "height": None}
+            if len(_cache) >= _MAX_CACHE:
+                _cache.pop(next(iter(_cache)), None)
             _cache[key] = result
             return result
         root = _public_root()
@@ -68,7 +71,8 @@ def variants(src: str, widths: Iterable[int] = DEFAULT_WIDTHS, quality: int = 80
         out_dir = os.path.join(root, rel_dir, "_r")
         os.makedirs(out_dir, exist_ok=True)
         srcset: List[Tuple[str, int]] = []
-        with Image.open(full) as img:
+        with Image.open(full) as raw_img:
+            img = ImageOps.exif_transpose(raw_img)
             orig_w, orig_h = img.size
             for width in key[2]:
                 target_w = min(width, orig_w)  # never upscale
@@ -93,6 +97,8 @@ def variants(src: str, widths: Iterable[int] = DEFAULT_WIDTHS, quality: int = 80
         }
         for old in [k for k in _cache if k[0] == full and k != key]:
             _cache.pop(old, None)
+        while len(_cache) >= _MAX_CACHE:
+            _cache.pop(next(iter(_cache)), None)
         _cache[key] = result
         return result
 

@@ -46,13 +46,36 @@ from lila.core.request import Request
 from lila.core.responses import JSONResponse, HTMLResponse
 from lila.core.cache import Cache
 from lila.core.csrf import CSRF
-from lila.core.security import Security
+from lila.core.depends import Depends, close_dependencies, resolve_dependencies
+from lila.core.security import Security, get_client_ip
 from lila.core.translate import Translate
 from lila.core.session import Session
 from lila.core.logger import Logger
 
 # v1-compatible SEO decorator (also available as lila.core.seo.seo).
 from lila.core.seo import seo, SEO_CONFIG  # noqa: E402
+
+
+def _append_vary(response: Response, *values: str) -> None:
+    existing = [v.strip() for v in response.headers.get("vary", "").split(",") if v.strip()]
+    seen = {v.lower() for v in existing}
+    for val in values:
+        if val.lower() not in seen:
+            existing.append(val)
+            seen.add(val.lower())
+    if existing:
+        response.headers["Vary"] = ", ".join(existing)
+
+
+def _etag_matches(if_none_match: str, etag: str) -> bool:
+    if not if_none_match or not etag:
+        return False
+    target = etag.removeprefix("W/").strip()
+    for part in if_none_match.split(","):
+        cand = part.strip()
+        if cand == "*" or cand == etag or cand.removeprefix("W/").strip() == target:
+            return True
+    return False
 
 
 # Headers recomputed per response (or per identity) are never replayed from
@@ -241,6 +264,7 @@ class RouteInspector:
         "path_params",
         "query_params",
         "params_map",
+        "dependencies",
     )
 
     def __init__(self, handler: Callable, methods: Optional[List[str]] = None):
@@ -262,6 +286,7 @@ class RouteInspector:
         self.path_params: Dict[str, Type] = {}
         self.query_params: Dict[str, tuple] = {}
         self.params_map: Dict[str, RouteParam] = {}
+        self.dependencies: Dict[str, Depends] = {}
 
         try:
             resolved_hints = get_type_hints(handler, include_extras=True)
@@ -270,6 +295,9 @@ class RouteInspector:
 
         for name, param in self.sig.parameters.items():
             if param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
+                continue
+            if isinstance(param.default, Depends):
+                self.dependencies[name] = param.default
                 continue
             ann = resolved_hints.get(name, param.annotation)
             default = param.default
@@ -342,7 +370,7 @@ class Router:
         self.middlewares = middlewares or []
         self.openapi = openapi
         self.default_cache_ttl = default_cache_ttl
-        self.cache_cookie_keys = cache_cookie_keys or ["session", "auth"]
+        self.cache_cookie_keys = list(cache_cookie_keys) if cache_cookie_keys is not None else None
         self.routes: List[Union[Route, WebSocketRoute]] = []
         self.openapi_routes: List[dict] = []
 
@@ -369,9 +397,13 @@ class Router:
         name: Optional[str] = None,
         model: Optional[Type[PydanticBaseModel]] = None,
         rate_limit: Optional[Union[int, tuple]] = None,
+        rate_limit_key: str = "ip",
         cache: Optional[int] = None,
         cache_ttl: Optional[int] = None,
         cache_public: bool = False,
+        etag: Optional[bool] = None,
+        max_age: Optional[int] = None,
+        cache_control: Optional[str] = None,
         csrf: bool = False,
         auth: bool = False,
         sanitize_xss: bool = False,
@@ -381,6 +413,7 @@ class Router:
         permissions: Optional[List[str]] = None,
         api_key: Union[bool, List[str]] = False,
         desktop: Any = None,
+        response_model: Optional[Type[PydanticBaseModel]] = None,
     ) -> None:
         norm_path = self._normalize_path(path)
         methods = [m.upper() for m in methods]
@@ -406,25 +439,61 @@ class Router:
         if cache is None:
             cache = cache_ttl if cache_ttl is not None else self.default_cache_ttl
 
+        # Precompute HTTP Cache-Control directive when max_age or cache_control is provided.
+        http_cache_control = cache_control
+        if http_cache_control is None and max_age is not None:
+            scope_dir = "public" if cache_public else "private"
+            http_cache_control = f"{scope_dir}, max-age={max(0, int(max_age))}"
+
         wrapped_handler = handler
         for mw in reversed(self.middlewares):
             if callable(mw):
                 wrapped_handler = mw(wrapped_handler)
         is_wrapped_async = inspect.iscoroutinefunction(wrapped_handler)
+        cookie_keys = self.cache_cookie_keys
+
+        def _apply_http_cache(request: Request, response: Response) -> Response:
+            if http_cache_control and "cache-control" not in response.headers:
+                response.headers["Cache-Control"] = http_cache_control
+            if etag is True and request.method in ("GET", "HEAD") and response.status_code == 200:
+                ctype = (response.headers.get("content-type") or "").lower()
+                # Never attach an ETag to CSP-nonced HTML (each request has a fresh nonce).
+                has_csp_nonce = "text/html" in ctype and bool(getattr(request.state, "csp_nonce", None))
+                if not has_csp_nonce and getattr(response, "body", None) is not None:
+                    tag = response.headers.get("etag")
+                    if not tag:
+                        raw_body = response.body.encode("utf-8") if isinstance(response.body, str) else bytes(response.body)
+                        tag = f'W/"{hashlib.blake2b(raw_body, digest_size=10).hexdigest()}"'
+                        response.headers["ETag"] = tag
+                    if _etag_matches(request.headers.get("if-none-match", ""), tag):
+                        hdrs = {"ETag": tag}
+                        if "cache-control" in response.headers:
+                            hdrs["Cache-Control"] = response.headers["cache-control"]
+                        if "vary" in response.headers:
+                            hdrs["Vary"] = response.headers["vary"]
+                        return Response(status_code=304, headers=hdrs)
+            return response
 
         @wraps(handler)
         async def endpoint_wrapper(request: Request):
-            # 1. Rate limiting
-            if rate_limit:
+            rl_headers: Dict[str, str] = {}
+
+            # 1. Auth check (before user-keyed rate limits if needed, or after IP rate limit)
+            if rate_limit and rate_limit_key == "ip":
                 max_req, win = (rate_limit, 60) if isinstance(rate_limit, int) else rate_limit
-                client_ip = getattr(request.client, "host", "unknown")
-                rl_key = f"rl:r:{handler.__module__}.{handler.__qualname__}:{client_ip}"
+                client_ip = get_client_ip(request)
+                rl_key = f"rl:r:{handler.__module__}.{handler.__qualname__}:ip:{client_ip}"
                 cnt = await Cache.incr_async(rl_key, ttl=int(win))
+                rl_headers = {
+                    "X-RateLimit-Limit": str(int(max_req)),
+                    "X-RateLimit-Remaining": str(max(0, int(max_req) - cnt)),
+                    "X-RateLimit-Reset": str(int(win)),
+                }
                 if cnt > int(max_req):
                     return JSONResponse(
                         {"success": False, "error": "rate_limit_exceeded", "message": "Rate limit exceeded."},
                         status_code=429,
-                        headers={"Retry-After": str(win)},
+                        headers={"Retry-After": str(win), **rl_headers},
                     )
 
             # 2. Auth check
@@ -453,12 +522,42 @@ class Router:
                 if denied is not None:
                     return denied
 
+            # 2c. User or API-key scoped rate limiting
+            if rate_limit and rate_limit_key != "ip":
+                max_req, win = (rate_limit, 60) if isinstance(rate_limit, int) else rate_limit
+                subject = get_client_ip(request)
+                if rate_limit_key == "user":
+                    u = getattr(request.state, "user", None)
+                    if isinstance(u, dict) and u.get("id") is not None:
+                        subject = f"u:{u['id']}"
+                elif rate_limit_key == "api_key":
+                    ak = getattr(request.state, "api_key", None)
+                    if isinstance(ak, dict) and ak.get("id") is not None:
+                        subject = f"ak:{ak['id']}"
+                rl_key = f"rl:r:{handler.__module__}.{handler.__qualname__}:{rate_limit_key}:{subject}"
+                cnt = await Cache.incr_async(rl_key, ttl=int(win))
+                rl_headers = {
+                    "X-RateLimit-Limit": str(int(max_req)),
+                    "X-RateLimit-Remaining": str(max(0, int(max_req) - cnt)),
+                    "X-RateLimit-Reset": str(int(win)),
+                }
+                if cnt > int(max_req):
+                    return JSONResponse(
+                        {"success": False, "error": "rate_limit_exceeded", "message": "Rate limit exceeded."},
+                        status_code=429,
+                        headers={"Retry-After": str(win), **rl_headers},
+                    )
+
             # 3. Response cache (per identity by default)
             cache_key = None
             if cache and request.method == "GET":
                 identity = ""
                 if not cache_public:
-                    fingerprint_src = f"{request.headers.get('cookie', '')}|{request.headers.get('authorization', '')}"
+                    if cookie_keys is not None:
+                        selected = "|".join(f"{ck}={request.cookies.get(ck, '')}" for ck in cookie_keys)
+                        fingerprint_src = f"{selected}|{request.headers.get('authorization', '')}"
+                    else:
+                        fingerprint_src = f"{request.headers.get('cookie', '')}|{request.headers.get('authorization', '')}"
                     identity = hashlib.sha256(fingerprint_src.encode("utf-8", errors="ignore")).hexdigest()[:16]
                 lang = request.headers.get("accept-language", "")[:24]
                 accept = request.headers.get("accept", "")[:48]
@@ -480,8 +579,10 @@ class Router:
                         cached_res = HTMLResponse(cached)
                     else:
                         cached_res = cached
-                    cached_res.headers["Vary"] = "Accept, X-Lila-Partial, Cookie"
-                    return cached_res
+                    _append_vary(cached_res, "Accept", "X-Lila-Partial", "Cookie")
+                    for hk, hv in rl_headers.items():
+                        cached_res.headers.setdefault(hk, hv)
+                    return _apply_http_cache(request, cached_res)
 
             # 4. Extract and cast arguments (using pre-compiled TypeAdapter)
             kwargs: Dict[str, Any] = {}
@@ -495,6 +596,10 @@ class Router:
                     if param.adapter is not None:
                         try:
                             kwargs[k] = param.adapter.validate_python(val)
+                        except ValidationError as err:
+                            translated = Translate.format_errors(err, request=request)
+                            msg = next(iter(translated[0].values()), "Invalid value") if translated else "Invalid value"
+                            return _param_error(k, msg)
                         except Exception as err:
                             return _param_error(k, str(err) or "Invalid value")
                     else:
@@ -525,10 +630,14 @@ class Router:
                         if sanitize_xss and isinstance(val, str):
                             val = Security.sanitize_str(val)
                         kwargs[qk] = val
+                    except ValidationError as err:
+                        translated = Translate.format_errors(err, request=request)
+                        msg = next(iter(translated[0].values()), "Invalid value") if translated else "Invalid value"
+                        return _param_error(qk, msg)
                     except Exception as err:
                         return _param_error(qk, str(err) or "Invalid value")
                 elif param.required and not param.is_optional:
-                    return _param_error(qk, "Field required")
+                    return _param_error(qk, Translate.t("required", request=request, default="Field required"))
                 elif param.required:
                     # ``q: Optional[str]`` without a default: inject None
                     # instead of failing with a TypeError (500).
@@ -552,7 +661,11 @@ class Router:
                 data: Any = {}
                 try:
                     if "application/json" in content_type:
-                        data = await request.json()
+                        raw_body = await request.body()
+                        if not raw_body.strip():
+                            data = None if inspector.body_optional else {}
+                        else:
+                            data = await request.json()
                     elif "multipart/form-data" in content_type or "application/x-www-form-urlencoded" in content_type:
                         form = await request.form()
                         data = dict(form)
@@ -606,17 +719,28 @@ class Router:
                     translated = Translate.format_errors(val_err, request=request)
                     return JSONResponse.validation_error(val_err, translated_errors=translated)
 
-            # 8. Execute handler
+            # 7b. Resolve Depends(...) parameters
+            dep_cleanups: List[Callable[[], Any]] = []
+            if inspector.dependencies:
+                dep_values, dep_cleanups, short_res = await resolve_dependencies(request, inspector.dependencies)
+                if short_res is not None:
+                    return short_res
+                kwargs.update(dep_values)
+
+            # 8. Execute handler (offload sync handlers to threadpool so the loop stays responsive)
             try:
                 if is_wrapped_async:
                     result = await wrapped_handler(**kwargs)
                 else:
-                    result = wrapped_handler(**kwargs)
+                    result = await asyncio.to_thread(wrapped_handler, **kwargs)
                     if asyncio.iscoroutine(result):
                         result = await result
             except Exception as e:
                 Logger.error(f"Error handling route {norm_path}: {e}", exception=e)
                 raise
+            finally:
+                if dep_cleanups:
+                    await close_dependencies(dep_cleanups)
 
             # 9. Automatic return value casting
             if isinstance(result, Response):
@@ -632,8 +756,11 @@ class Router:
             else:
                 final_res = JSONResponse(result)
 
+            for hk, hv in rl_headers.items():
+                final_res.headers.setdefault(hk, hv)
+
             if cache_key and final_res.status_code == 200:
-                final_res.headers["Vary"] = "Accept, X-Lila-Partial, Cookie"
+                _append_vary(final_res, "Accept", "X-Lila-Partial", "Cookie")
                 if isinstance(result, PydanticBaseModel):
                     await Cache.set_async(cache_key, result.model_dump(), ttl=cache)
                 elif isinstance(result, (dict, list, str)):
@@ -645,7 +772,7 @@ class Router:
                 ):
                     await Cache.set_async(cache_key, _snapshot_response(final_res), ttl=cache)
 
-            return final_res
+            return _apply_http_cache(request, final_res)
 
         route_obj = Route(norm_path, endpoint=endpoint_wrapper, methods=methods, name=name)
         self._tag_desktop(route_obj, desktop)
@@ -657,7 +784,14 @@ class Router:
                 "path": norm_path,
                 "methods": methods,
                 "summary": summary or handler.__name__.replace("_", " ").title(),
+                "description": inspect.getdoc(handler) or "",
                 "inspector": inspector,
+                "model": active_model,
+                "response_model": response_model,
+                "auth": bool(auth),
+                "api_key": bool(api_key),
+                "roles": list(roles or ()),
+                "permissions": list(permissions or ()),
                 "tags": self.tags,
             })
 
@@ -776,6 +910,7 @@ class Router:
         model_sql: Any,
         base_route: Optional[str] = None,
         auth: bool = False,
+        csrf: Optional[bool] = None,
         max_limit: int = 500,
     ):
         """Generates clean, full async REST endpoints for an ActiveRecord model.
@@ -783,7 +918,10 @@ class Router:
         Writes only accept real table columns (never the primary key nor
         ``__private_fields__``), list endpoints clamp ``limit`` and database
         errors are logged instead of being returned to the client.
+        When ``auth=True`` and ``csrf`` is not explicitly overridden, CSRF is
+        enforced on write routes (POST/PUT/DELETE).
         """
+        use_csrf = bool(auth) if csrf is None else bool(csrf)
         route_name = base_route or model_sql.__tablename__
         route_prefix = f"/{route_name.strip('/')}"
         pk_name = getattr(model_sql, "_primary_key", "id")
@@ -850,7 +988,7 @@ class Router:
                 return JSONResponse({"success": False, "message": "Record not found"}, status_code=404)
             return rec
 
-        @self.post(route_prefix, auth=auth)
+        @self.post(route_prefix, auth=auth, csrf=use_csrf)
         async def create_record(request: Request):
             data, error = await _payload(request)
             if error is not None:
@@ -862,7 +1000,7 @@ class Router:
                 return JSONResponse({"success": False, "message": "Could not create record"}, status_code=400)
             return JSONResponse({"success": True, "data": created}, status_code=201)
 
-        @self.put(f"{route_prefix}/{{id:int}}", auth=auth)
+        @self.put(f"{route_prefix}/{{id:int}}", auth=auth, csrf=use_csrf)
         async def update_record(request: Request, id: int):
             data, error = await _payload(request)
             if error is not None:
@@ -878,7 +1016,7 @@ class Router:
                 return JSONResponse({"success": False, "message": "Record not found"}, status_code=404)
             return {"success": True, "id": id}
 
-        @self.delete(f"{route_prefix}/{{id:int}}", auth=auth)
+        @self.delete(f"{route_prefix}/{{id:int}}", auth=auth, csrf=use_csrf)
         async def delete_record(request: Request, id: int):
             ok = await model_sql.delete_async(id)
             if not ok:

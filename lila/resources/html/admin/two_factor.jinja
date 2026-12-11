@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="{{ lang | default('en') }}" data-theme="light">
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/x-icon" href="{{ public('favicon.ico') }}">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin 2FA Verification - Lila Framework</title>
+  {% include "lila/tailwind.jinja" %}
+</head>
+
+<body class="bg-bg-body dark:bg-bg-body-dark min-h-screen flex flex-col items-center justify-center p-4 transition-colors duration-300 font-sans">
+  <div class="min-h-screen w-full flex items-center justify-center p-4">
+    <main class="w-full max-w-md">
+      <div class="card p-8 shadow-lg">
+        <div class="flex flex-col items-center mb-6 text-center">
+          <img src="{{ public('img/lila-128.webp') }}" alt="Lila" width="48" height="48" class="bg-white p-1 rounded-2xl shadow-sm mb-3">
+          <h3 class="text-xl font-black bg-gradient-to-r from-lila-800 via-lila-700 to-lila-500 dark:from-[#e5c2ff] dark:via-lila-300 dark:to-indigo-400 bg-clip-text text-transparent">
+            {% if mode == 'setup' %}Set up Google Authenticator{% else %}Two-Factor Verification{% endif %}
+          </h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            {% if mode == 'setup' %}
+              Scan this QR code with <strong>Google Authenticator</strong> (or Authy) to protect <strong>{{ username }}</strong>.
+            {% else %}
+              Enter the 6-digit code from <strong>Google Authenticator</strong> or a recovery code for <strong>{{ username }}</strong>.
+            {% endif %}
+          </p>
+        </div>
+
+        <div id="twoFactorStep">
+          {% if mode == 'setup' %}
+          <div class="flex flex-col items-center gap-3 mb-5">
+            <div class="p-3 bg-white rounded-2xl border border-slate-200 shadow-sm">
+              {{ qr_svg | safe }}
+            </div>
+            <div class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Manual Setup Key</span>
+                <code id="manualSecret" class="text-xs font-mono font-bold text-slate-800 dark:text-slate-100 break-all">{{ secret }}</code>
+              </div>
+              <button type="button" data-copy="{{ secret }}" data-copy-message="Secret copied"
+                class="btn bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs px-2.5 py-1.5 flex-shrink-0 cursor-pointer">
+                Copy
+              </button>
+            </div>
+          </div>
+          {% endif %}
+
+          <form id="twoFactorForm" class="space-y-4">
+            {{ csrf_input | safe }}
+            <div>
+              <label for="totpCode" class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-2">
+                {% if mode == 'setup' %}6-Digit Verification Code{% else %}Authenticator or Recovery Code{% endif %}
+              </label>
+              <input
+                type="text"
+                name="code"
+                id="totpCode"
+                required
+                autocomplete="one-time-code"
+                inputmode="numeric"
+                placeholder="{% if mode == 'setup' %}123456{% else %}123456 or ABCD-EF12{% endif %}"
+                class="w-full px-4 py-3 text-center tracking-[0.25em] font-mono text-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300 transition-all text-slate-800 dark:text-slate-100"
+              />
+            </div>
+            <button type="submit" id="verifyBtn" class="btn btn-primary w-full py-3 text-sm shadow-md cursor-pointer">
+              {% if mode == 'setup' %}Enable 2FA &amp; Sign In{% else %}Verify &amp; Sign In{% endif %}
+            </button>
+            <div class="text-center pt-2">
+              <a href="{{ admin_prefix | default('/admin') }}/login" data-no-router class="text-xs text-slate-500 hover:underline">
+                &larr; Back to sign in
+              </a>
+            </div>
+          </form>
+        </div>
+
+        <div id="backupCodesPanel" hidden class="space-y-4">
+          <div class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
+            <strong>Save these single-use recovery codes now.</strong> You will not be able to view them again. Use them if you lose access to Google Authenticator.
+          </div>
+          <div id="backupCodesGrid" class="grid grid-cols-2 gap-2 font-mono text-xs font-bold text-center"></div>
+          <div class="flex gap-2">
+            <button type="button" id="copyBackupBtn" class="btn bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex-1 py-2.5 text-xs cursor-pointer">
+              Copy All Codes
+            </button>
+            <a id="continueDashboardLink" href="{{ admin_prefix | default('/admin') }}" data-no-router class="btn btn-primary flex-1 py-2.5 text-xs text-center">
+              Continue to Admin &rarr;
+            </a>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="{{ public('js/lila-client.js') }}"{{ nonce_attr | default('') }}></script>
+  <script{{ nonce_attr | default('') }}>
+    (function () {
+      var ADMIN_PREFIX = {{ admin_prefix | default('/admin') | tojson }};
+      var form = document.getElementById("twoFactorForm");
+      var codeInput = document.getElementById("totpCode");
+      var backupCodesText = "";
+
+      if (codeInput) codeInput.focus();
+
+      if (form) {
+        form.addEventListener("submit", async function (event) {
+          event.preventDefault();
+          var code = (codeInput && codeInput.value || "").trim();
+          if (!code) return;
+          try {
+            var res = await Http(ADMIN_PREFIX + "/login/2fa", "POST", { code: code });
+            if (res && res.success) {
+              if (Array.isArray(res.backup_codes) && res.backup_codes.length) {
+                backupCodesText = res.backup_codes.join("\n");
+                var grid = document.getElementById("backupCodesGrid");
+                if (grid) {
+                  grid.innerHTML = "";
+                  res.backup_codes.forEach(function (c) {
+                    var el = document.createElement("div");
+                    el.className = "px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800";
+                    el.textContent = c;
+                    grid.appendChild(el);
+                  });
+                }
+                var link = document.getElementById("continueDashboardLink");
+                if (link && res.redirect) link.setAttribute("href", res.redirect);
+                document.getElementById("twoFactorStep").hidden = true;
+                document.getElementById("backupCodesPanel").hidden = false;
+                lila("toast", { title: "2FA Enabled", description: "Save your recovery codes before continuing.", type: "success" });
+              } else {
+                lila("toast", { title: "Verified", description: "Redirecting to admin dashboard...", type: "success" });
+                setTimeout(function () {
+                  window.location.href = res.redirect || ADMIN_PREFIX;
+                }, 250);
+              }
+            } else {
+              if (codeInput) {
+                codeInput.value = "";
+                codeInput.focus();
+              }
+              lila("toast", { title: "Verification Failed", description: (res && res.message) || "Invalid code", type: "error" });
+              if (res && res.redirect) {
+                setTimeout(function () { window.location.href = res.redirect; }, 900);
+              }
+            }
+          } catch (err) {
+            if (codeInput) {
+              codeInput.value = "";
+              codeInput.focus();
+            }
+            var msg = (err && err.data && err.data.message) || (err && err.message) || "Invalid code";
+            lila("toast", { title: "Verification Failed", description: msg, type: "error" });
+          }
+        });
+      }
+
+      var copyBtn = document.getElementById("copyBackupBtn");
+      if (copyBtn) {
+        copyBtn.addEventListener("click", function () {
+          if (!backupCodesText) return;
+          if (window.Lila && typeof window.Lila.copy === "function") {
+            window.Lila.copy(backupCodesText);
+          } else if (navigator.clipboard) {
+            navigator.clipboard.writeText(backupCodesText);
+          }
+          lila("toast", { title: "Copied", description: "Recovery codes copied to clipboard.", type: "success" });
+        });
+      }
+    })();
+  </script>
+</body>
+
+</html>

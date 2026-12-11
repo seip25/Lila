@@ -258,9 +258,32 @@ JWT.revoke_user(user.id)        # &quot;log out everywhere&quot; / after a passw
   function purge() { /* ... */ }
 &lt;/script&gt;
 &lt;button data-onclick=&quot;purge&quot;&gt;Purge&lt;/button&gt;   {# instead of onclick=&quot;purge()&quot; #}</code></pre>
-      <pre><code class="language-python">App(csp=&quot;report-only&quot;)                                  # try it first
-App(csp={&quot;img-src&quot;: [&quot;https://cdn.example&quot;], &quot;connect-src&quot;: [&quot;wss://rt.example&quot;],
-         &quot;report-uri&quot;: &quot;/csp-report&quot;})</code></pre>
+
+      <h3 class="text-xl font-bold mt-8 mb-3">4. Proxy-Aware Real IP (Nginx / Reverse Proxies)</h3>
+      <p class="text-sm text-slate-600 dark:text-slate-400 mb-3">
+        <code>get_client_ip(request)</code> (used across rate limiting, login lockouts, AI throttling, and audit logs)
+        only trusts <code>X-Forwarded-For</code> and <code>X-Real-IP</code> when the direct TCP peer matches
+        <code>TRUSTED_PROXIES</code> (defaults to <code>127.0.0.1,::1</code> for standard Nginx/Caddy setups;
+        Desktop builds run directly on loopback). Spoofed headers sent directly by untrusted clients are ignored.
+      </p>
+      <pre><code class="language-bash"># .env (supports individual IPs and CIDRs)
+TRUSTED_PROXIES="127.0.0.1,::1,10.0.0.0/8"</code></pre>
+
+      <h3 class="text-xl font-bold mt-8 mb-3">5. Google Authenticator 2FA (TOTP + Offline QR SVG + Backup Codes)</h3>
+      <p class="text-sm text-slate-600 dark:text-slate-400 mb-3">
+        <code>lila.core.two_factor</code> implements RFC 6238 TOTP in pure Python with replay protection via
+        <code>Cache</code>, 8 single-use hashed recovery codes, and a built-in pure-Python QR Code SVG encoder
+        (zero external dependencies or third-party QR APIs). Enabled by default on <code>/admin/</code>
+        (<code>ADMIN_2FA=true</code>) and included in <code>lila auth</code> for login, dashboard, and profile.
+      </p>
+      <pre><code class="language-python">from lila.core.two_factor import TwoFactor
+
+secret = TwoFactor.generate_secret()
+uri = TwoFactor.get_otpauth_url(secret, "ada@example.com", issuer="MyApp")
+qr_svg = TwoFactor.generate_qr_svg(uri)                  # offline inline &lt;svg&gt;
+ok = await TwoFactor.verify_code_async(secret, code, subject="user:7")  # replay-safe
+plain_codes = TwoFactor.generate_backup_codes(8)
+stored_hashes = TwoFactor.hash_backup_codes(plain_codes)</code></pre>
     </article>
   </main>
 

@@ -3,6 +3,7 @@ import sys
 import asyncio
 import secrets
 from pathlib import Path
+from typing import Optional
 
 import typer
 
@@ -71,7 +72,7 @@ def enable_react_admin() -> None:
 
     if not is_react_project():
         typer.secho("  ⚛️  React is not set up yet: running `lila react init --no-routes`...", fg=typer.colors.CYAN)
-        react_init(install=False, force=False, routes=False, js=False)
+        react_init(install=False, force=False, routes=False, js=False, yes=True)
     else:
         copy_ui(quiet=True)
     base = Path(os.path.dirname(__file__)) / "admin_react"
@@ -161,28 +162,52 @@ def _create_sync(connection, username: str, password: str) -> bool:
 @app.callback(invoke_without_command=True)
 def default_admin(
     ctx: typer.Context,
-    username: str = typer.Option("admin", "--user", "-u", "--username", help="Admin username"),
-    password: str = typer.Option(None, "--password", "-p", help="Admin password (generated if omitted)"),
-    react: bool = typer.Option(False, "--react", help="React admin panel (DataTable + forms) instead of Jinja"),
+    username: Optional[str] = typer.Option(None, "--user", "-u", "--username", help="Admin username (default: admin)"),
+    password: Optional[str] = typer.Option(None, "--password", "-p", help="Admin password (generated if omitted)"),
+    react: Optional[bool] = typer.Option(None, "--react/--no-react", help="React admin panel (DataTable + forms) instead of Jinja"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags"),
 ):
     """Setup Admin 2.0 tables and create/update a superuser."""
     if ctx.invoked_subcommand is None:
-        create(username=username, password=password, react=react)
+        create(username=username, password=password, react=react, yes=yes)
 
 
 @app.command("create")
 @app.command("setup")
 def create(
-    username: str = typer.Option("admin", "--user", "-u", "--username", help="Admin username"),
-    password: str = typer.Option(None, "--password", "-p", help="Admin password (generated if omitted)"),
-    react: bool = typer.Option(False, "--react", help="React admin panel (DataTable + forms) instead of Jinja"),
+    username: Optional[str] = typer.Option(None, "--user", "-u", "--username", help="Admin username (default: admin)"),
+    password: Optional[str] = typer.Option(None, "--password", "-p", help="Admin password (generated if omitted)"),
+    react: Optional[bool] = typer.Option(None, "--react/--no-react", help="React admin panel (DataTable + forms) instead of Jinja"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags"),
 ):
     """Setup Admin 2.0 tables and create/update a superuser."""
     if not os.path.exists("main.py") or not os.path.exists("app"):
         typer.secho("❌ Error: Must run inside a Lila project root directory.", fg=typer.colors.RED)
         raise typer.Exit(code=1)
 
+    from lila.cli._prompts import ask_choice, ask_password, ask_text, banner, is_interactive
+    from lila.cli.react import is_react_project
+
     ConfigLoader.load()
+    if is_interactive(yes) and username is None and password is None and react is None:
+        banner("Lila Admin 2.0 Setup Wizard", "Google Authenticator 2FA is enabled by default (ADMIN_2FA=true).")
+        username = ask_text("Admin username", default="admin", required=True)
+        typed_pw = ask_password("Admin password (leave blank to auto-generate)", allow_empty=True, confirm=False)
+        password = typed_pw or None
+        default_ui = "react" if is_react_project() else "jinja"
+        ui_choice = ask_choice(
+            "Admin interface",
+            [
+                ("jinja", "Jinja2 built-in Admin panel"),
+                ("react", "React TypeScript Admin panel (DataTable + forms)"),
+            ],
+            default=default_ui,
+        )
+        react = ui_choice == "react"
+
+    username = username or "admin"
+    react_enabled = bool(react)
+
     connection = get_connection()
     if connection is None:
         typer.secho("❌ Could not connect to the project database via app.connections.", fg=typer.colors.RED)
@@ -201,11 +226,13 @@ def create(
         typer.secho(f"❌ Failed to create administrator: {exc}", fg=typer.colors.RED)
         raise typer.Exit(code=1)
 
-    if react:
+    if react_enabled:
         enable_react_admin()
     update_main_routes()
     typer.secho(f"✅ Administrator '{username}' ready!", fg=typer.colors.GREEN)
     typer.echo(f"   🔑 Password: {admin_pw}")
+    if ENV_CONFIG.get_bool("ADMIN_2FA", True):
+        typer.echo("   🛡️  Google Authenticator 2FA is ON: scan the QR code on first login (set ADMIN_2FA=false to disable).")
     host = ENV_CONFIG.get("HOST", "127.0.0.1")
     port = ENV_CONFIG.get("PORT", 8000)
     typer.echo(f"   🌐 Login at: http://{host}:{port}/admin")

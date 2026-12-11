@@ -24,18 +24,21 @@ Lila/
 │   ├── core/                # Framework core
 │   │   ├── app.py           # App, static mounts, OpenAPI, debug dashboard
 │   │   ├── routing.py       # Router, typed params, cache, CSRF, SEO
-│   │   ├── cache.py         # memory / redis / file drivers, counters
+│   │   ├── cache.py         # memory / sqlite (WAL+mmap) / redis / file drivers, counters
+│   │   ├── depends.py       # Lightweight FastAPI-style Depends() dependency injection
+│   │   ├── signed_url.py    # HMAC-SHA256 expiring signed URLs (SignedURL)
+│   │   ├── webhooks.py      # HMAC-SHA256 webhook sign & verify (Lila/Stripe/GitHub)
 │   │   ├── database.py      # Async engine, transactions, schema sync
-│   │   ├── base_model.py    # ActiveRecord CRUD, single-flight cache
+│   │   ├── base_model.py    # ActiveRecord CRUD, hooks, bulk ops, cursor pagination
 │   │   ├── config.py        # ConfigLoader, typed ENV_CONFIG, secret handling
 │   │   ├── session.py       # signed-cookie sessions (never stores credentials)
 │   │   ├── csrf.py          # signed double-submit + form/JSON support
-│   │   ├── auth.py          # JWT + Argon2id/scrypt
-│   │   ├── middleware.py    # Pure ASGI middlewares + decorators
-│   │   ├── admin.py         # Admin 2.0 (project DB, sanitized CRUD)
-│   │   ├── templates.py     # Jinja render, CSRF meta, partials, assets
+│   │   ├── auth.py          # JWT + Argon2id/scrypt (with transparent needs_rehash)
+│   │   ├── middleware.py    # Pure ASGI middlewares + decorators + X-RateLimit-*
+│   │   ├── admin.py         # Admin 2.0 (project DB, default-on Google Auth 2FA, soft-delete trash)
+│   │   ├── templates.py     # Jinja render, CSRF meta, partials, assets, 403/404/405/500 pages
 │   │   ├── translate.py     # Pydantic error + UI localization (en/es/pt/zh)
-│   │   ├── ia.py            # OpenAI/DeepSeek/Gemini + PII masking
+│   │   ├── ia.py            # OpenAI/DeepSeek/Gemini (2.5-flash) + PII masking + streaming
 │   │   ├── oauth.py         # Google/GitHub/Discord OAuth
 │   │   ├── websocket.py     # WebSocketHub + Redis pub/sub
 │   │   ├── files.py         # streaming uploads + WebP
@@ -57,9 +60,9 @@ Lila/
 │   │   ├── background.py    # Redis JSON tasks / Starlette fallback
 │   │   ├── logger.py        # buffered date-based logs
 │   │   ├── debug.py         # in-memory request history
-│   │   └── ...              # security, responses, request, two_factor
-│   ├── cli/                  # Commands + scaffolds
-│   └── resources/            # Bundled templates
+│   │   └── ...              # security (TRUSTED_PROXIES), responses, request, two_factor (TOTP + QR SVG)
+│   ├── cli/                  # Commands + interactive TTY wizards (_prompts.py) + scaffolds
+│   └── resources/            # Bundled templates (incl. 403/404/405/500 & admin/two_factor.jinja)
 └── docs/                     # GitHub Pages documentation
 ```
 
@@ -106,6 +109,18 @@ app = App(
 `.env`. `include_router(router, prefix=...)` supports prefixes and raw route lists;
 list routes also appear in `/openapi.json`.
 
+- **Error pages**: `403`, `404`, `405`, and `500` render themed HTML templates
+  (`resources/html/lila/{403,404,405,500}.jinja`, overridable in project
+  `resources/html/{code}.jinja`) for browsers and clean JSON payloads for
+  API/AJAX requests (`_wants_json()` checks `Accept`, `X-Requested-With`,
+  `X-Lila-React`, and `/api/` paths).
+- **Proxy-aware real IP (`get_client_ip`)**: Trusts `X-Forwarded-For` /
+  `X-Real-IP` **only** when the direct peer matches `TRUSTED_PROXIES` (defaults
+  to `127.0.0.1,::1` for standard Nginx/Caddy reverse proxies; Desktop mode runs
+  locally on loopback). Spoofed headers from untrusted peers are ignored.
+- **Rate-limit headers**: `RateLimitMiddleware` emits `X-RateLimit-Limit`,
+  `X-RateLimit-Remaining`, `X-RateLimit-Reset`, and `Retry-After` on `429`.
+
 ---
 
 ## 3. Routing
@@ -139,6 +154,24 @@ async def old(request): ...
   Route `csrf=True` is checked before body validation.
 - `cache=N` is **per identity** (cookie/Authorization fingerprint) and per
   concrete path + query; use `cache_public=True` only for public content.
+- **Per-route HTTP caching (`etag`, `max_age`, `cache_control`)**: Composes
+  cleanly with `cache=` / `cache_public=`. Setting `etag=True` computes a weak
+  `ETag` and returns `304 Not Modified` on matching `If-None-Match` (skipped on
+  CSP-nonced HTML responses). `max_age=N` or `cache_control="..."` emits
+  `Cache-Control` (auto-choosing `public` vs `private` from `cache_public`).
+- **Dependency injection (`lila.core.depends.Depends`)**: FastAPI-style sync,
+  async, or generator/async-generator dependencies with automatic teardown and
+  per-request caching (`use_cache=True`). Works seamlessly alongside typed
+  params and `model=`.
+- **Custom rate-limit keys**: Pass `rate_limit=(limit, window)` and optional
+  `rate_limit_key=lambda req: ...` per route (defaults to proxy-aware client IP).
+- **Signed URLs (`lila.core.signed_url.SignedURL`)** & **Webhooks (`lila.core.webhooks.Webhook`)**:
+  HMAC-SHA256 expiring URLs (`SignedURL.sign` / `verify`) and webhook
+  signing/verification supporting Lila, Stripe, and GitHub signatures with
+  replay-window enforcement.
+- **Rich OpenAPI 3.1**: Auto-documents `model=` request bodies, Pydantic
+  `response_model=` schemas, typed path/query params, and security schemes
+  (`CookieAuth`, `BearerAuth`, `ApiKeyAuth`) at `/openapi.json` & `/docs`.
 - `q: Optional[str]` without a default receives `None` when missing.
 - `auth=True` requires a session; API paths get 401, pages get a 303 redirect.
 - On a prefixed router (`Router(prefix="/api/todos")`), `@router.get("")`
@@ -161,10 +194,16 @@ class Product(BaseModel):
     created_at = Column(TIMESTAMP, server_default=func.now())
 ```
 
-- Async: `insert_async`, `get_all_async(limit, offset, order_by, desc, select=...)`,
+- Async: `insert_async`, `bulk_insert_async`, `upsert_async`, `bulk_update_async`,
+  `get_all_async(limit, offset, order_by, desc, select=...)`,
   `get_by_id_async`, `update_async`, `delete_async`, `count_async`,
   `paginate_async(page, per_page, order_by, ...)` → `{items, page, per_page, total,
-  pages, has_prev, has_next, prev_page, next_page}` (`{{ pagination(page) }}`).
+  pages, has_prev, has_next, prev_page, next_page}` (`{{ pagination(page) }}`),
+  and keyset `cursor_paginate_async(cursor, limit, order_by, desc)` → `{items,
+  next_cursor, has_more}`.
+- **Model lifecycle hooks**: Override `before_insert`, `after_insert`,
+  `before_update`, `after_update`, `before_delete`, `after_delete` (sync or
+  async) on any `BaseModel` subclass.
 - Filters: `name="x"`, `price__gte=10`, `id__in=[...]`, `name__contains="x"`,
   `__ne/__gt/__lt/__lte/__not_in/__like/__ilike/__startswith/__endswith/__isnull`.
   `search="ana"` (+ `search_fields=[...]`) ORs case-insensitive LIKEs over text
@@ -210,19 +249,27 @@ class Product(BaseModel):
 
 ## 5. Cache
 
-- `CACHE_DRIVER=memory|redis|file`; Redis is used **only if reachable**, otherwise
-  Lila logs once and falls back to memory.
+- `CACHE_DRIVER=memory|sqlite|redis|file`:
+  - `memory` (default): in-process LRU, fastest for single-worker apps.
+  - `sqlite`: **zero-infrastructure shared cache across 2+ workers** backed by
+    SQLite WAL + `mmap_size` (`CACHE_SQLITE_PATH`, default
+    `app/cache/lila_cache.db`) with atomic `incr`/`decr`, TTL expiry, and
+    namespace clearing — no Redis required.
+  - `redis`: used **only if reachable**, otherwise Lila logs once and falls back
+    to memory. Best for multi-server horizontal scaling & pub/sub.
+  - `file`: persistent JSON fallback (`CACHE_DIR=app/cache/data`).
 - `Cache.stats()`, `incr/incr_async`, `clear(include_sessions=False)`.
 - Route caches include the request identity, so authenticated pages do not leak.
-- `Session` payloads over ~3 KB are stored server-side (Redis or memory) with a
-  signed `sid:` cookie. The memory LRU evicts expired and non-session keys first.
+- `Session` payloads over ~3 KB are stored server-side (Redis, SQLite, or
+  memory) with a signed `sid:` cookie. The memory LRU evicts expired and
+  non-session keys first.
 - `Session.get` honours the `max_age` given to `Session.set` (stored in the signed
   cookie); pass `max_age` to `get` only to enforce a shorter lifetime.
 - `CACHE_MAX_MB=64` bounds the memory driver by approximate size (sessions last).
 
 ---
 
-## 6. Auth, Sessions & CSRF
+## 6. Auth, Sessions, 2FA & CSRF
 
 - `SECRET_KEY` is mandatory. If it is empty/placeholder, Lila generates a
   persistent `.lila_secret` (0600) and warns; it never signs with an empty key.
@@ -233,10 +280,26 @@ class Product(BaseModel):
 - `login_required`, `session_active`, `admin_required`, `rate_limit`,
   `csrf_protect`, `validate_token` and `create_decorator` are exported from
   `lila.core.middleware`.
-- Login attempts are locked after 5 failures for 5 minutes; login/register/reset
-  have per-IP throttles.
+- `PasswordHasher.needs_rehash()` transparently upgrades legacy password hashes
+  on successful login (in both `lila auth` and Admin 2.0).
+- Login attempts are locked after 5 failures for 5 minutes (using proxy-aware
+  `get_client_ip()`); login/register/reset have per-IP throttles.
 - Password reset stores only the SHA-256 hash of the token and sends email when
   SMTP is configured; in debug the URL is printed to the console.
+- **Google Authenticator 2FA (`lila.core.two_factor`)**:
+  - Pure-Python RFC 6238 TOTP + **offline pure-Python QR Code SVG generator**
+    (zero external dependencies), replay-window protection (`verify_code_async`
+    with `subject=` stored in shared `Cache`), and 8 single-use hashed recovery
+    backup codes (`generate_backup_codes` / `verify_backup_code`).
+  - **Admin 2.0 (`/admin/`)**: **Enabled by default (`ADMIN_2FA=true`)**. On
+    first login an admin enrolls Google Authenticator (QR SVG + backup codes)
+    and verifies a 6-digit code; subsequent logins prompt for TOTP or a backup
+    code. Dashboard also includes full 2FA management, soft-delete trash view
+    (`?show_deleted=1` + restore), and CSRF-protected `POST /admin/logout`.
+  - **User Auth (`lila auth`)**: Built directly into both Jinja2 and React
+    templates (`login` -> `/login/2fa` challenge, `dashboard` 2FA security
+    status badge, and `profile` Google Authenticator enroll/disable/regenerate
+    backup codes).
 - Admin login uses the project database and an `admins` table created through
   migrations; `/debug` is only mounted with `debug=True, debug_html=True`.
 - Roles/permissions (`lila.core.permissions`): `define_roles({"admin": ["*"],
@@ -341,17 +404,17 @@ return render(
 - `/js/lila-client.js` and `/js/ws.js` are always served from the installed package
   (minified + compressed + ETag). The default layout loads `lila-client.js` in
   `<head>`, so inline page scripts can call `lila()`, `Http()`, `lilaSSE()`.
-- SSE (`lila.core.sse`): `EventStream(request, async_gen)`, `Channel(name)`
-  `.stream(request, key=None)` / `.publish(data, event, to=None)` (Redis fan-out
-  when configured); browser `lilaSSE(url).on(event, fn)` or `data-sse`,
-  `data-sse-event`, `data-sse-swap`, `data-sse-toast`.
+- SSE (`lila.core.sse`): `EventStream(request, async_gen)`, `Channel(name, history=50)`
+  `.stream(request, key=None)` / `.publish(data, event, to=None)` with bounded
+  `Last-Event-ID` replay on reconnect (plus Redis fan-out when configured);
+  browser `lilaSSE(url).on(event, fn)` or `data-sse`, `data-sse-event`,
+  `data-sse-swap`, `data-sse-toast`.
 - `data-partial-target` sends `X-Lila-Partial: 1`; when `layout=None`, `render()` skips the outer layout and renders only the page fragment.
 - **JinjaX-style components (`lila.core.components`)**: built-in `<x-card>`, `<x-alert>`, `<x-badge>`, `<x-button>` (variants, `href`, `action`/`method`/`confirm`), `<x-form>` (`:model` or declarative `data-lila-form`), `<x-input>`, `<x-textarea>`, `<x-select>`, `<x-checkbox>`, `<x-datatable>`, `<x-carousel>`, `<x-pagination>`, `<x-modal>`, `<x-drawer>`, `<x-theme-toggle>`, `<x-spinner>`, `<x-skeleton>`, plus custom project components in `resources/html/components/*.jinja` (with `:prop="expr"`, `attrs.merge(...)`, `slot`, `slots.<name>`), or `{{ component("card", ...) }}`. Literal values interpolate (`title="Hi {{ user.name }}"`, `data-id="{{ row.id }}"`); `title` is a prop when the component template reads `title` (`<x-card>`, `<x-modal>`, `<x-drawer>`) and an HTML attribute otherwise. Used by default in `lila auth` and `lila crud` Jinja templates.
 - **Flash messages (`lila.core.flash`)**: `request.flash("Saved", "success")` persists via signed `_lila_flash` cookie across redirects, is consumed into `{{ flashes }}` on the next `render()`, and auto-displays as toasts in `lila-client.js`.
-- **Desktop builds**: intermediate PyInstaller/icon/WiX artifacts live under `.lila/build/` (keeping the root clean); `lila desktop build --installer ...` defaults to `--onedir` and outputs only the final installer + `latest.json` into `dist/`. `DesktopBridge` also exposes `print_page()` and persists window geometry.
+- **Desktop builds**: intermediate PyInstaller/icon/WiX artifacts live under `.lila/build/` and are **auto-pruned** after a successful build (unless `--keep-build` is passed), leaving only the final executable/installer in `dist/`. `lila desktop clean` removes `.lila/build/` and legacy root artifacts. Unfrozen dev preferences live in `.lila/desktop_preferences.json` instead of cluttering the project root. `DesktopBridge` also exposes `print_page()` and persists window geometry.
 - **Client-side React helpers**: `lila react routes` generates `resources/react/types/routes.ts` (`ROUTES` + `apiRoute()`), and `@lila` exposes `setApiBaseUrl()` / `getApiBaseUrl()` (`VITE_API_URL`) for standalone client builds (web, mobile, desktop) pointing at a Lila API server.
-- `Http(url, method, body, bodyForm, headers)` attaches CSRF, parses JSON/text and
-  exposes `error.status`/`error.data`.
+- `Http(url, method, body, bodyForm, headers)` attaches CSRF via `X-CSRF-Token` header (without mutating JSON bodies/arrays), parses JSON/text and exposes `error.status`/`error.data`.
 - Assets: `public()` maps `lila optimize` output and appends `?v=mtime`.
 
 ---
@@ -489,6 +552,11 @@ return render(
 
 ## 8. CLI
 
+- **Interactive CLI Wizards (`lila/cli/_prompts.py`)**: All generator and build
+  commands (`init`, `auth`, `admin`, `model`, `crud`, `react init`, `backup`,
+  `seo`, `desktop build`, `deploy setup`) guide developers interactively when
+  invoked in a TTY without explicit flags, and skip prompts automatically in CI,
+  non-TTY tests, or when `--yes` / `-y` is passed.
 - `lila init [--template web|react|auth|react-auth|full|desktop] [--yes] [--install]`
   — scaffold (+ the generators of the template); **never overwrites existing files/.env**.
 - `lila dev` / `lila run` — read `.env` HOST/PORT; `run` supports `-w`,
@@ -498,8 +566,11 @@ return render(
   `lila dev` forces development mode and enables Jinja auto-reload plus an SSE
   watcher for templates/static/locales (works without `watchfiles`).
 - `lila doctor`, `lila routes` — health and route introspection.
-- `lila auth`, `lila admin`, `lila model`, `lila crud` — safe `main.py` patching
-  (`lila/cli/_patch.py`) with backups for overwritten scaffold files.
+- `lila auth`, `lila admin`, `lila model [--fields ...]`, `lila crud` — interactive
+  wizards (model picker, column builder, UI stack & auth choices) + safe `main.py`
+  patching (`lila/cli/_patch.py`) with backups for overwritten scaffold files.
+- `lila desktop clean [--dist]` — removes `.lila/build/` and legacy root build/spec
+  artifacts (`lila desktop build` also auto-prunes scratch folders unless `--keep-build`).
 - `lila migrate` — tables, columns, renames, indexes; `--plan`, `--drop-columns`,
   `history`; `--refresh --yes` to drop.
 - `lila optimize` — manifest consumed by `public()`; requires `rjsmin`/`rcssmin`

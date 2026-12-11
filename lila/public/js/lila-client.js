@@ -344,7 +344,12 @@ function lilaEscapeAttr(value) {
       await executeScripts(currentOutlet);
       Lila.hydrate(currentOutlet);
     } else {
-      // Sync body attributes (classes, styles, layout) so standalone pages like admin login stay centered
+      // Sync body attributes (classes, styles, layout), removing stale attributes from previous page
+      for (const attr of Array.from(document.body.attributes)) {
+        if (!nextDoc.body.hasAttribute(attr.name)) {
+          document.body.removeAttribute(attr.name);
+        }
+      }
       for (const attr of Array.from(nextDoc.body.attributes)) {
         document.body.setAttribute(attr.name, attr.value);
       }
@@ -446,17 +451,19 @@ function lilaEscapeAttr(value) {
     });
 
     // Page-specific head assets rendered by render(styles=, scripts=, jsonld=).
-    // Identical tags are kept (no re-download / re-execution), others swapped.
+    // Strip per-response CSP nonces before comparing so identical assets are not re-downloaded.
+    const headTagKey = (el) => el.outerHTML.replace(/\s+nonce=(?:"[^"]*"|'[^']*')/gi, "");
     const keep = new Set();
     const nextHeadTags = Array.from(nextDoc.head.querySelectorAll("[data-lila-head]"));
-    const nextKeys = new Set(nextHeadTags.map((el) => el.outerHTML));
+    const nextKeys = new Set(nextHeadTags.map(headTagKey));
     document.head.querySelectorAll("[data-lila-head]").forEach((el) => {
-      if (nextKeys.has(el.outerHTML)) keep.add(el.outerHTML);
+      const k = headTagKey(el);
+      if (nextKeys.has(k)) keep.add(k);
       else el.remove();
     });
     const pendingScripts = [];
     nextHeadTags.forEach((el) => {
-      if (keep.has(el.outerHTML)) return;
+      if (keep.has(headTagKey(el))) return;
       if (el.tagName === "SCRIPT") pendingScripts.push(el);
       else document.head.appendChild(document.importNode(el, true));
     });
@@ -485,7 +492,7 @@ function lilaEscapeAttr(value) {
     if (!anchor || anchor.tagName !== "A") return false;
     if (anchor.target && anchor.target !== "_self") return false;
     if (anchor.hasAttribute("download")) return false;
-    if (anchor.getAttribute("rel") === "external") return false;
+    if (/\bexternal\b/i.test(anchor.getAttribute("rel") || "")) return false;
     if (anchor.getAttribute("data-no-router") !== null) return false;
     if (anchor.hasAttribute("data-action")) return false;
 
@@ -1549,7 +1556,15 @@ function lilaInitDataTable(el) {
     Http(cfg.url)
       .then((res) => {
         const rows = cfg.dataKey ? cfg.dataKey.split(".").reduce((o, k) => (o ? o[k] : undefined), res) : res;
-        build(Array.isArray(rows) ? rows : (res && Array.isArray(res.data) ? res.data : []));
+        build(
+          Array.isArray(rows)
+            ? rows
+            : res && Array.isArray(res.items)
+              ? res.items
+              : res && Array.isArray(res.data)
+                ? res.data
+                : []
+        );
       })
       .catch((err) => {
         el._lila_datatable = null;
@@ -1977,8 +1992,9 @@ async function lilaRequest(el, { url, method, json, form, submitter }) {
     }
   }
 
-  const redirect = (typeof lilaAttr(el, "data-redirect") === "string" && lilaAttr(el, "data-redirect")) ||
-    (result.data && typeof result.data === "object" && (result.data.redirect || result.data.redirect_url));
+  const serverRedirect = result.data && typeof result.data === "object" && (result.data.redirect || result.data.redirect_url);
+  const attrRedirect = typeof lilaAttr(el, "data-redirect") === "string" && lilaAttr(el, "data-redirect");
+  const redirect = serverRedirect || attrRedirect;
   if (redirect) {
     const go = () => (window.Lila && Lila.navigate && !lilaIsOn(el, "data-no-router") ? Lila.navigate(redirect) : (window.location.href = redirect));
     const delay = Number(lilaAttr(el, "data-redirect-delay", result.message ? 600 : 0)) || 0;
@@ -2205,6 +2221,14 @@ class ResponsiveDataTable {
       delete: false,
       breakpoint: 768,
       ...options,
+      labels: {
+        search: "Search records...",
+        edit: "Edit",
+        delete: "Delete",
+        actions: "Actions",
+        empty: "No records found",
+        ...(options && options.labels ? options.labels : {}),
+      },
     };
 
     this.currentPage = 1;
@@ -2243,12 +2267,13 @@ class ResponsiveDataTable {
   }
 
   renderContainer() {
+    const searchLabel = lilaEscapeAttr(this.options.labels.search);
     this.container.innerHTML = `
       <section class="w-full flex flex-col gap-4">
         ${
           this.options.search
             ? `<div class="flex items-center justify-between">
-                <input type="search" class="datatable-search-input w-full sm:w-72 px-4 py-2.5 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300 text-slate-800 dark:text-slate-100 transition-all" placeholder="Search records..." aria-label="Search" />
+                <input type="search" class="datatable-search-input w-full sm:w-72 px-4 py-2.5 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300 text-slate-800 dark:text-slate-100 transition-all" placeholder="${searchLabel}" aria-label="${searchLabel}" />
               </div>`
             : ""
         }
@@ -2256,7 +2281,7 @@ class ResponsiveDataTable {
           <table class="datatable-table hidden w-full text-sm text-left border-collapse"></table>
           <div class="datatable-mobile p-3"></div>
         </div>
-        ${this.options.pagination ? `<nav class="datatable-pagination flex items-center justify-center gap-1.5 py-2"></nav>` : ""}
+        ${this.options.pagination ? `<nav class="datatable-pagination flex items-center justify-center flex-wrap gap-1.5 py-2"></nav>` : ""}
       </section>
     `;
   }
@@ -2280,12 +2305,13 @@ class ResponsiveDataTable {
   }
 
   renderDesktopTable(table) {
+    const labels = this.options.labels;
     const theadRows = this.options.columns.map((col) => {
       const title = this.options.headerTitles[col.key] || col.title || col.key;
       return `<th class="px-4 py-3.5 font-bold">${lilaEscapeHtml(title)}</th>`;
     }).join("");
 
-    const actionsHeader = this.options.edit || this.options.delete ? '<th class="px-4 py-3.5 font-bold text-right">Actions</th>' : "";
+    const actionsHeader = this.options.edit || this.options.delete ? `<th class="px-4 py-3.5 font-bold text-right">${lilaEscapeHtml(labels.actions)}</th>` : "";
 
     const startIndex = (this.currentPage - 1) * this.options.rowsPerPage;
     const pageItems = this.filteredData.slice(startIndex, startIndex + this.options.rowsPerPage);
@@ -2301,10 +2327,10 @@ class ResponsiveDataTable {
       if (this.options.edit || this.options.delete) {
         actionBtns = `<td class="px-4 py-3.5 text-right align-middle"><div class="flex items-center justify-end gap-2">`;
         if (this.options.edit) {
-          actionBtns += `<button class="datatable-btn-edit px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-all cursor-pointer" data-id="${lilaEscapeAttr(item[idKey])}">Edit</button>`;
+          actionBtns += `<button class="datatable-btn-edit px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-all cursor-pointer" data-id="${lilaEscapeAttr(item[idKey])}">${lilaEscapeHtml(labels.edit)}</button>`;
         }
         if (this.options.delete) {
-          actionBtns += `<button class="datatable-btn-delete px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500 hover:text-white transition-all cursor-pointer" data-id="${lilaEscapeAttr(item[idKey])}">Delete</button>`;
+          actionBtns += `<button class="datatable-btn-delete px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500 hover:text-white transition-all cursor-pointer" data-id="${lilaEscapeAttr(item[idKey])}">${lilaEscapeHtml(labels.delete)}</button>`;
         }
         actionBtns += `</div></td>`;
       }
@@ -2314,18 +2340,19 @@ class ResponsiveDataTable {
 
     table.innerHTML = `
       <thead><tr class="border-b border-slate-200 dark:border-slate-800 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50/60 dark:bg-slate-900/50">${theadRows}${actionsHeader}</tr></thead>
-      <tbody>${tbodyRows || '<tr><td colspan="100%" class="p-8 text-center text-slate-400">No records found</td></tr>'}</tbody>
+      <tbody>${tbodyRows || `<tr><td colspan="100%" class="p-8 text-center text-slate-400">${lilaEscapeHtml(labels.empty)}</td></tr>`}</tbody>
     `;
 
     this.bindActionEvents(table);
   }
 
   renderMobileView(container) {
+    const labels = this.options.labels;
     const startIndex = (this.currentPage - 1) * this.options.rowsPerPage;
     const pageItems = this.filteredData.slice(startIndex, startIndex + this.options.rowsPerPage);
 
     if (pageItems.length === 0) {
-      container.innerHTML = '<div class="p-6 text-center text-slate-400">No records found</div>';
+      container.innerHTML = `<div class="p-6 text-center text-slate-400">${lilaEscapeHtml(labels.empty)}</div>`;
       return;
     }
 
@@ -2346,8 +2373,8 @@ class ResponsiveDataTable {
           <h3 class="font-bold text-sm text-slate-900 dark:text-slate-100 pb-2 border-b border-slate-100 dark:border-slate-800 mb-2">${summaryText || "Item"}</h3>
           <dl class="space-y-1 mb-3">${details}</dl>
           <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            ${this.options.edit ? `<button class="datatable-btn-edit px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200" data-id="${lilaEscapeAttr(item[idKey])}">Edit</button>` : ""}
-            ${this.options.delete ? `<button class="datatable-btn-delete px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-500/10 text-red-600 dark:text-red-400" data-id="${lilaEscapeAttr(item[idKey])}">Delete</button>` : ""}
+            ${this.options.edit ? `<button class="datatable-btn-edit px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200" data-id="${lilaEscapeAttr(item[idKey])}">${lilaEscapeHtml(labels.edit)}</button>` : ""}
+            ${this.options.delete ? `<button class="datatable-btn-delete px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-500/10 text-red-600 dark:text-red-400" data-id="${lilaEscapeAttr(item[idKey])}">${lilaEscapeHtml(labels.delete)}</button>` : ""}
           </div>
         </article>
       `;
@@ -2375,6 +2402,19 @@ class ResponsiveDataTable {
     });
   }
 
+  _pageWindow(pageCount) {
+    const cur = this.currentPage;
+    if (pageCount <= 7) return Array.from({ length: pageCount }, (_, i) => i + 1);
+    const pages = [1];
+    const start = Math.max(2, cur - 1);
+    const end = Math.min(pageCount - 1, cur + 1);
+    if (start > 2) pages.push("...");
+    for (let i = start; i <= end; i++) pages.push(i);
+    if (end < pageCount - 1) pages.push("...");
+    pages.push(pageCount);
+    return pages;
+  }
+
   renderPagination() {
     const nav = this.container.querySelector(".datatable-pagination");
     if (!nav) return;
@@ -2388,8 +2428,12 @@ class ResponsiveDataTable {
     const activeClass = "px-3.5 py-2 text-xs font-bold rounded-xl bg-lila-700 text-white dark:bg-lila-300 dark:text-[#140a24] shadow-sm cursor-pointer";
 
     let html = `<button class="${baseClass}" ${this.currentPage === 1 ? "disabled" : ""} data-page="${this.currentPage - 1}">«</button>`;
-    for (let i = 1; i <= pageCount; i++) {
-      html += `<button class="${i === this.currentPage ? activeClass : baseClass}" data-page="${i}">${i}</button>`;
+    for (const item of this._pageWindow(pageCount)) {
+      if (item === "...") {
+        html += `<span class="px-2 py-2 text-xs text-slate-400 select-none">…</span>`;
+      } else {
+        html += `<button class="${item === this.currentPage ? activeClass : baseClass}" data-page="${item}">${item}</button>`;
+      }
     }
     html += `<button class="${baseClass}" ${this.currentPage === pageCount ? "disabled" : ""} data-page="${this.currentPage + 1}">»</button>`;
 
@@ -2450,9 +2494,9 @@ async function Http(url = "/", method = "GET", body = false, bodyForm = false, h
       bodyForm.append("_csrf", csrfToken);
     }
     options.body = bodyForm;
-  } else if (body) {
-    const payload = csrfToken ? { ...body, _csrf: csrfToken, csrf: csrfToken } : body;
-    options.body = JSON.stringify(payload);
+  } else if (body !== false && body !== undefined && body !== null) {
+    // X-CSRF-Token header already carries CSRF; never mutate arrays or inject extra keys into JSON payloads.
+    options.body = typeof body === "string" ? body : JSON.stringify(body);
     if (!mergedHeaders["Content-Type"] && !mergedHeaders["content-type"]) {
       mergedHeaders["Content-Type"] = "application/json";
     }

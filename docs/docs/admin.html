@@ -164,8 +164,18 @@
 
             <h2>Admin 2.0 Features</h2>
             <ul class="list-disc ml-6 space-y-1">
-                <li><strong>Interactive CRUD</strong>: create/edit/delete records from the UI or the JSON
-                    API. Password columns are hashed on write and never returned by the API.</li>
+                <li><strong>Google Authenticator 2FA on by default (<code>ADMIN_2FA=true</code>)</strong>:
+                    on first login every administrator enrolls TOTP by scanning an offline pure-Python SVG
+                    QR code and receives 8 single-use recovery backup codes. Manage, regenerate backup codes,
+                    or reset 2FA directly from the dashboard (both Jinja2 and React). Set
+                    <code>ADMIN_2FA=false</code> in <code>.env</code> or <code>require_2fa=False</code> if
+                    needed.</li>
+                <li><strong>Interactive CRUD &amp; Soft-Delete Trash</strong>: create/edit/delete records
+                    from the UI or JSON API, inspect soft-deleted rows (<code>?show_deleted=1</code>), and
+                    restore them with one click (<code>POST /admin/api/{model}/{id}/restore</code>).
+                    Password and TOTP columns are never returned by the API.</li>
+                <li><strong>Hardened Security</strong>: CSRF-protected <code>POST /admin/logout</code>,
+                    timing-safe login checks, transparent Argon2id rehash, and proxy-aware IP lockouts.</li>
                 <li><strong>CSV export</strong>: 1-click download per registered model. Exports are capped at
                     10,000 rows; when the table is larger, the response includes
                     <code>X-Lila-Truncated: true</code> and <code>X-Lila-Total-Rows</code>.</li>

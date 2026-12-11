@@ -581,33 +581,95 @@ def add_route_import_to_main(route_name: str, model_name: str) -> bool:
         typer.echo("  ℹ️ Routes already linked (or main.py could not be patched safely).")
     return changed
 
+def _discover_available_models() -> List[str]:
+    """Scan app/models/*.py for BaseModel subclass names without importing them."""
+    models_dir = Path(project_root) / "app" / "models"
+    if not models_dir.is_dir():
+        return []
+    found: List[str] = []
+    class_re = re.compile(r"^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*BaseModel[^)]*\)\s*:", re.M)
+    for py_file in sorted(models_dir.glob("*.py")):
+        if py_file.name == "__init__.py":
+            continue
+        try:
+            text = py_file.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for match in class_re.finditer(text):
+            cls_name = match.group(1)
+            if cls_name not in found:
+                found.append(cls_name)
+    return found
+
+
 @app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
     model: Optional[str] = typer.Option(None, "--model", "-m", help="Model name (e.g. Product)"),
     name: Optional[str] = typer.Option(None, "--name", "-n", help="Route slug (defaults to snake_case)"),
-    react: bool = typer.Option(False, "--react", help="React page (DataTable + Modal form) instead of Jinja"),
-    auth: bool = typer.Option(False, "--auth", help="Require a logged-in session for the page and the API"),
+    react: Optional[bool] = typer.Option(None, "--react/--no-react", help="React page (DataTable + Modal form) instead of Jinja"),
+    auth: Optional[bool] = typer.Option(None, "--auth/--no-auth", help="Require a logged-in session for the page and the API"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags"),
 ):
     """
-    Generate CRUD routes, Pydantic schemas, and HTML view with ResponsiveDataTable.
+    Generate CRUD routes, Pydantic schemas, and HTML/React view with DataTable.
     """
     if ctx.invoked_subcommand is None:
-        if not model:
+        from lila.cli._prompts import is_interactive
+
+        if not model and not is_interactive(yes):
             typer.echo(ctx.get_help())
             raise typer.Exit(code=0)
-        generate(model=model, name=name, react=react, auth=auth)
+        generate(model=model, name=name, react=react, auth=auth, yes=yes)
+
 
 @app.command()
 def generate(
-    model: str = typer.Option(..., "--model", "-m", help="Model name (e.g. Product)"),
-    name: str = typer.Option(None, "--name", "-n", help="Route slug (defaults to snake_case)"),
-    react: bool = typer.Option(False, "--react", help="React page (DataTable + Modal form) instead of Jinja"),
-    auth: bool = typer.Option(False, "--auth", help="Require a logged-in session for the page and the API"),
+    model: Optional[str] = typer.Option(None, "--model", "-m", help="Model name (e.g. Product)"),
+    name: Optional[str] = typer.Option(None, "--name", "-n", help="Route slug (defaults to snake_case)"),
+    react: Optional[bool] = typer.Option(None, "--react/--no-react", help="React page (DataTable + Modal form) instead of Jinja"),
+    auth: Optional[bool] = typer.Option(None, "--auth/--no-auth", help="Require a logged-in session for the page and the API"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags"),
 ):
     """
-    Generate CRUD routes, Pydantic schemas, and HTML view with ResponsiveDataTable.
+    Generate CRUD routes, Pydantic schemas, and HTML/React view with DataTable.
     """
+    from lila.cli._prompts import ask_choice, ask_confirm, ask_text, banner, is_interactive
+    from lila.cli.react import is_react_project
+
+    interactive_mode = is_interactive(yes) and (model is None or (react is None and auth is None and name is None))
+    if interactive_mode:
+        banner("Lila CRUD Scaffold Wizard", "Generate REST API + interactive DataTable & Modal UI.")
+        if not model:
+            available = _discover_available_models()
+            if available:
+                choices = [(m, f"{m} (app/models/{to_snake_case(m)}.py)") for m in available]
+                model = ask_choice("Select model", choices, default=available[0])
+            else:
+                model = ask_text("Model name (e.g. Product)", required=True)
+        default_slug = to_snake_case(capitalize_first(model))
+        if name is None:
+            name = ask_text("Route slug (URL path /<slug> and /api/<slug>)", default=default_slug)
+        if react is None:
+            default_ui = "react" if is_react_project() else "jinja"
+            ui = ask_choice(
+                "Frontend view",
+                [
+                    ("jinja", "Jinja2 template with ResponsiveDataTable"),
+                    ("react", "React TypeScript page (DataTable + Modal Form)"),
+                ],
+                default=default_ui,
+            )
+            react = ui == "react"
+        if auth is None:
+            auth = ask_confirm("Require logged-in session (auth=True) on page & API?", default=True)
+
+    if not model:
+        typer.secho("❌ --model is required.", fg=typer.colors.RED)
+        raise typer.Exit(code=1)
+
+    react_enabled = bool(react)
+    auth_enabled = bool(auth)
     model_name = capitalize_first(model)
     route_name = name.lower() if name else to_snake_case(model_name)
 
@@ -625,7 +687,7 @@ def generate(
     # Web route
     web_dir = Path("app/routes/web")
     web_dir.mkdir(parents=True, exist_ok=True)
-    _write_with_backup(web_dir / f"{route_name}.py", generate_web_route_file(model_name, route_name, react=react, auth=auth))
+    _write_with_backup(web_dir / f"{route_name}.py", generate_web_route_file(model_name, route_name, react=react_enabled, auth=auth_enabled))
 
     # API route
     api_dir = Path("app/routes/api")
@@ -634,16 +696,16 @@ def generate(
         api_dir / f"{route_name}.py",
         generate_api_route_file(
             model_name, route_name, table_name, columns, column_types,
-            private=private, auth=auth, required=get_required_columns(model_class),
+            private=private, auth=auth_enabled, required=get_required_columns(model_class),
         ),
     )
 
-    if react:
-        from lila.cli.react import copy_ui, init as react_init, is_react_project
+    if react_enabled:
+        from lila.cli.react import copy_ui, init as react_init
 
         if not is_react_project():
             typer.secho("  ⚛️  React is not set up yet: running `lila react init --no-routes`...", fg=typer.colors.CYAN)
-            react_init(install=False, force=False, routes=False, js=False)
+            react_init(install=False, force=False, routes=False, js=False, yes=True)
         else:
             copy_ui(quiet=True)
         page = Path(f"resources/react/pages/Crud/{model_name}.tsx")
@@ -656,7 +718,7 @@ def generate(
         _write_with_backup(
             tmpl_dir / "index.jinja", generate_html_template(model_name, route_name, columns, required=get_required_columns(model_class))
         )
-    if not auth:
+    if not auth_enabled:
         typer.secho(
             f"  ⚠️ /{route_name} and /api/{route_name} are public: use --auth (or add auth=True/roles=[...]) before deploying.",
             fg=typer.colors.YELLOW,

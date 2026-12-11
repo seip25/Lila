@@ -522,7 +522,7 @@ _STRIKE_RE = re.compile(r"~~(.+?)~~")
 
 def _safe_url(raw_url: str) -> Optional[str]:
     cleaned = raw_url.strip()
-    if not cleaned:
+    if not cleaned or cleaned.startswith("//"):
         return None
     lower = cleaned.lower()
     if any(lower.startswith(scheme) for scheme in _ALLOWED_LINK_SCHEMES):

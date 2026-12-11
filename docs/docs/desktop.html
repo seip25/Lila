@@ -383,7 +383,7 @@ lila desktop build --name &quot;MyApp&quot; --onefile --windowed \
 # DESKTOP_REPORT_TOKEN=optional-shared-secret
 # DESKTOP_TELEMETRY_INTERVAL=3600</code></pre>
       <p class="text-sm text-slate-600 dark:text-slate-400 mb-3">
-        On the client, preferences live in <code>get_data_path(&quot;desktop_preferences.json&quot;)</code> with <code>anonymous_telemetry: false</code> by default (strictly opt-in), a random anonymous <code>install_id</code>, and local <code>sent_hashes</code> tracking so duplicate logs are skipped before making a network request. Control or customize from React using <code>@lila/desktop</code>:
+        On the client, frozen builds store preferences in <code>get_data_path(&quot;desktop_preferences.json&quot;)</code> (and local dev keeps them in <code>.lila/desktop_preferences.json</code> so your project root stays spotless) with <code>anonymous_telemetry: false</code> by default (strictly opt-in), a random anonymous <code>install_id</code>, and local <code>sent_hashes</code> tracking so duplicate logs are skipped before making a network request. Control or customize from React using <code>@lila/desktop</code>:
       </p>
       <pre><code class="language-typescript">import { desktop } from &quot;@lila/desktop&quot;;
 
@@ -416,6 +416,20 @@ lila desktop dev --lan --lan-port 3000 --lan-otp-ttl 300
 # await desktop.rotateLanOtp();                 // issue fresh PIN
 # await desktop.revokeLanSessions();            // disconnect all paired devices
 # await desktop.stopLan();</code></pre>
+
+      <h3 class="text-xl font-bold mt-8 mb-3">8. Clean Builds &amp; Interactive Build Wizard</h3>
+      <p class="text-sm text-slate-600 dark:text-slate-400 mb-4">
+        All PyInstaller work directories, <code>.spec</code> files, converted icons, and WiX installer intermediates live under <code>.lila/build/</code> (auto-added to <code>.gitignore</code>) and are automatically pruned after a successful build unless <code>--keep-build</code> is passed — leaving only the final executable or installer inside <code>dist/</code>.
+      </p>
+      <pre><code class="language-bash"># Interactive desktop build wizard (prompts for app name, version, installer, React, menu, LAN)
+lila desktop build
+
+# Non-interactive CI build (prunes .lila/build/ automatically on success)
+lila desktop build --name MyApp --installer auto --yes
+
+# Clean up .lila/build/ and any legacy root build/ or *.spec files
+lila desktop clean
+lila desktop clean --dist   # also remove dist/</code></pre>
     </article>
   </main>
 

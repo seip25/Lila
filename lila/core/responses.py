@@ -25,14 +25,37 @@ from starlette.responses import (
 )
 
 
+def _powered_by_value() -> Optional[str]:
+    try:
+        from lila.core.config import ENV_CONFIG
+        if not ENV_CONFIG.get_bool("POWERED_BY_HEADER", True):
+            return None
+    except Exception:
+        pass
+    try:
+        import lila
+        ver = getattr(lila, "__version__", "2.2")
+    except Exception:
+        ver = "2.2"
+    return f"Lila Framework {ver}"
+
+
+def _inject_powered_by(headers: Optional[dict]) -> Optional[dict]:
+    val = _powered_by_value()
+    if not val:
+        return headers
+    if not headers:
+        return {"X-Powered-By": val}
+    if any(str(k).lower() == "x-powered-by" for k in headers):
+        return headers
+    merged = dict(headers)
+    merged["X-Powered-By"] = val
+    return merged
+
+
 class LilaResponseMixin:
     def __init__(self, *args, **kwargs):
-        headers = kwargs.get("headers")
-        if not headers:
-            kwargs["headers"] = {"X-Powered-By": "Lila Framework 2.0"}
-        elif "X-Powered-By" not in headers:
-            kwargs["headers"] = dict(headers)
-            kwargs["headers"]["X-Powered-By"] = "Lila Framework 2.0"
+        kwargs["headers"] = _inject_powered_by(kwargs.get("headers"))
         super().__init__(*args, **kwargs)
 
 
@@ -71,7 +94,7 @@ def _default_encoder(obj: Any) -> Any:
     if isinstance(obj, uuid.UUID):
         return str(obj)
     if hasattr(obj, "__dict__"):
-        return vars(obj)
+        return {k: v for k, v in vars(obj).items() if not str(k).startswith("_")}
     return str(obj)
 
 
@@ -107,11 +130,7 @@ class JSONResponse(Response):
         media_type: Optional[str] = None,
         background: Any = None,
     ) -> None:
-        if not headers:
-            headers = {"X-Powered-By": "Lila Framework 2.0"}
-        elif "X-Powered-By" not in headers:
-            headers = dict(headers)
-            headers["X-Powered-By"] = "Lila Framework 2.0"
+        headers = _inject_powered_by(headers)
         super().__init__(content, status_code, headers, media_type, background)
 
     def render(self, content: Any) -> bytes:

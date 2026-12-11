@@ -77,9 +77,31 @@ def flash(request: Any, message: str, category: str = "info") -> None:
         out.append({"message": msg[:500], "category": str(category or "info")[:32]})
 
 
+def _is_prefetch_request(request: Any) -> bool:
+    headers = getattr(request, "headers", None)
+    if headers is None:
+        return False
+    if str(headers.get("x-lila-prefetch", "")).strip() == "1":
+        return True
+    purpose = str(headers.get("sec-purpose") or headers.get("purpose") or "").lower()
+    return "prefetch" in purpose
+
+
+def _is_prefetch_scope(scope: Scope) -> bool:
+    for k, v in scope.get("headers", []):
+        kl = k.lower()
+        if kl == b"x-lila-prefetch" and v.strip() == b"1":
+            return True
+        if kl in (b"sec-purpose", b"purpose") and b"prefetch" in v.lower():
+            return True
+    return False
+
+
 def get_flashes(request: Any, consume: bool = True) -> List[Dict[str, str]]:
     """Reads queued flashes from the signed flash cookie and current request state."""
     if request is None:
+        return []
+    if _is_prefetch_request(request):
         return []
     items: List[Dict[str, str]] = []
     cookies = getattr(request, "cookies", None)
@@ -110,7 +132,7 @@ class PureASGIFlashMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
-        if scope["type"] != "http":
+        if scope["type"] != "http" or _is_prefetch_scope(scope):
             await self.app(scope, receive, send)
             return
 

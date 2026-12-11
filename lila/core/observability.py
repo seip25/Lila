@@ -117,12 +117,19 @@ async def _database_ok() -> bool:
             from app.connections import connection as db  # project database
         except Exception:
             from lila.core.database import db
-        if getattr(db, "engine", None) is not None and getattr(db, "is_async", False):
-            async def _ping():
-                async with db.engine.connect() as conn:
-                    await conn.execute(text("SELECT 1"))
+        if getattr(db, "engine", None) is not None:
+            if getattr(db, "is_async", False):
+                async def _ping():
+                    async with db.engine.connect() as conn:
+                        await conn.execute(text("SELECT 1"))
 
-            await asyncio.wait_for(_ping(), timeout=2)
+                await asyncio.wait_for(_ping(), timeout=2)
+            else:
+                def _ping_sync():
+                    with db.engine.connect() as conn:
+                        conn.execute(text("SELECT 1"))
+
+                await asyncio.wait_for(asyncio.to_thread(_ping_sync), timeout=2)
     except Exception as exc:
         ok = False
         Logger.error(f"[Lila health] database check failed: {exc}")
@@ -181,8 +188,7 @@ def consume_otp(code: str) -> bool:
     return cur.rowcount == 1
 
 
-def check_private_access(request) -> Optional[JSONResponse]:
-    """``None`` when the caller may see private health/metrics data."""
+def _check_access_base(request) -> Optional[JSONResponse]:
     token = str(ENV_CONFIG.get("METRICS_TOKEN", "") or os.environ.get("METRICS_TOKEN", "") or "")
     if token:
         auth = request.headers.get("authorization", "")
@@ -198,10 +204,39 @@ def check_private_access(request) -> Optional[JSONResponse]:
         proxied = any(request.headers.get(h) for h in ("x-forwarded-for", "x-real-ip", "forwarded"))
         if host not in _LOOPBACK or proxied:
             return JSONResponse({"success": False, "message": "Not found"}, status_code=404)
-    if str(ENV_CONFIG.get("METRICS_OTP", "") or os.environ.get("METRICS_OTP", "")).lower() in ("1", "true", "yes", "on"):
+    return None
+
+
+def _otp_enabled() -> bool:
+    return str(ENV_CONFIG.get("METRICS_OTP", "") or os.environ.get("METRICS_OTP", "")).lower() in ("1", "true", "yes", "on")
+
+
+def check_private_access(request) -> Optional[JSONResponse]:
+    """``None`` when the caller may see private health/metrics data."""
+    denied = _check_access_base(request)
+    if denied is not None:
+        return denied
+    if _otp_enabled():
         code = request.headers.get("x-lila-otp") or request.query_params.get("otp") or ""
         if not consume_otp(code.strip()):
             issue_otp(request.url.path)
+            return JSONResponse(
+                {"success": False, "otp_required": True,
+                 "message": "A one-time code was printed in the server terminal. Repeat with X-Lila-OTP."},
+                status_code=401,
+            )
+    return None
+
+
+async def check_private_access_async(request) -> Optional[JSONResponse]:
+    """Async variant that runs SQLite OTP checks off the event loop."""
+    denied = _check_access_base(request)
+    if denied is not None:
+        return denied
+    if _otp_enabled():
+        code = (request.headers.get("x-lila-otp") or request.query_params.get("otp") or "").strip()
+        if not await asyncio.to_thread(consume_otp, code):
+            await asyncio.to_thread(issue_otp, request.url.path)
             return JSONResponse(
                 {"success": False, "otp_required": True,
                  "message": "A one-time code was printed in the server terminal. Repeat with X-Lila-OTP."},
@@ -237,7 +272,7 @@ def _process_stats() -> Dict[str, float]:
 
 
 async def health_details_endpoint(request):
-    denied = check_private_access(request)
+    denied = await check_private_access_async(request)
     if denied is not None:
         return denied
     from lila.core.cache import Cache
@@ -259,7 +294,7 @@ async def health_details_endpoint(request):
 
 
 async def metrics_endpoint(request):
-    denied = check_private_access(request)
+    denied = await check_private_access_async(request)
     if denied is not None:
         return denied
     lines = [

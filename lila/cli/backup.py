@@ -142,20 +142,39 @@ def run_sqlite_backup(
 def backup(
     output: Optional[str] = typer.Option(None, "--output", "-o", help="Target backup file or directory"),
     source: Optional[str] = typer.Option(None, "--source", "-s", help="Source SQLite file (default: from .env)"),
-    max_backups: int = typer.Option(7, "--max-backups", "-m", help="Max backups to retain in target folder (default: 7)"),
-    compress: bool = typer.Option(False, "--compress", "-z", help="Store the backup gzip-compressed (.sqlite.gz)."),
+    max_backups: Optional[int] = typer.Option(None, "--max-backups", "-m", help="Max backups to retain in target folder (default: 7)"),
+    compress: Optional[bool] = typer.Option(None, "--compress/--no-compress", "-z", help="Store the backup gzip-compressed (.sqlite.gz)."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags"),
 ):
     """
     Takes an online, zero-downtime hot backup of SQLite using sqlite3.Connection.backup().
     """
+    from lila.cli._prompts import ask_confirm, ask_int, ask_text, banner, is_interactive
+
+    if is_interactive(yes) and output is None and source is None and max_backups is None and compress is None:
+        banner("Lila Hot SQLite Backup", "Zero-downtime online backup using sqlite3.backup().")
+        default_dir = get_data_path("backups")
+        chosen_out = ask_text("Backup output directory or file", default=default_dir)
+        output = chosen_out if chosen_out != default_dir else None
+        compress = ask_confirm("Compress backup with gzip (.sqlite.gz)?", default=True)
+        max_backups = ask_int("Max backups to keep (0 = unlimited)", default=7, min_value=0)
+
+    resolved_max = 7 if max_backups is None else int(max_backups)
+    resolved_compress = bool(compress)
+
     try:
-        info = run_sqlite_backup(source_db_path=source, output_path=output, max_backups=max_backups, compress=compress)
+        info = run_sqlite_backup(
+            source_db_path=source,
+            output_path=output,
+            max_backups=resolved_max,
+            compress=resolved_compress,
+        )
         typer.secho("✅ Hot SQLite Backup Complete!", fg=typer.colors.GREEN, bold=True)
         typer.echo(f"  • Source:      {info['source']}")
         typer.echo(f"  • Destination: {info['destination']}")
         typer.echo(f"  • Size:        {info['size_mb']} MB ({info['size_bytes']} bytes)")
         typer.echo(f"  • Duration:    {info['duration_ms']} ms (0 web downtime)")
-        if info['rotated'] > 0:
+        if info["rotated"] > 0:
             typer.echo(f"  • Rotated:     {info['rotated']} old backup(s) pruned")
     except Exception as exc:
         typer.secho(f"❌ Backup failed: {exc}", fg=typer.colors.RED)

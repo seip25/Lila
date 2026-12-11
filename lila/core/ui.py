@@ -66,9 +66,9 @@ class UI:
         self.trans = trans
         self.prefix = prefix or "f"
 
-    def _field(self, name, label, control, help=None, error=None, wrapper_class="") -> Markup:
-        field_id = f"{self.prefix}-{name}"
-        label_html = f'<label for="{esc(field_id)}" class="{LABEL_CLASS}">{esc(_translate(label, self.trans))}</label>' if label else ""
+    def _field(self, name, label, control, help=None, error=None, wrapper_class="", field_id: Optional[str] = None) -> Markup:
+        resolved_id = field_id or f"{self.prefix}-{name}"
+        label_html = f'<label for="{esc(resolved_id)}" class="{LABEL_CLASS}">{esc(_translate(label, self.trans))}</label>' if label else ""
         help_html = f'<p class="{HELP_CLASS}">{esc(_translate(help, self.trans))}</p>' if help else ""
         error_html = (
             f'<p class="{ERROR_CLASS}" data-error-for="{esc(name)}">{esc(error)}</p>' if error
@@ -80,7 +80,7 @@ class UI:
               required: bool = False, help: Optional[str] = None, error: Optional[str] = None,
               placeholder: Optional[str] = None, wrapper_class: str = "", **attrs) -> Markup:
         css = attrs.pop("class_", None) or attrs.pop("css_class", None) or INPUT_CLASS
-        field_id = f"{self.prefix}-{name}"
+        field_id = str(attrs.pop("id", None) or f"{self.prefix}-{name}")
         control = (
             f'<input id="{esc(field_id)}" name="{esc(name)}"'
             + _attrs({"type": type, "value": None if value is None or type == "password" else value,
@@ -88,19 +88,19 @@ class UI:
                       "aria-invalid": "true" if error else None, "class": css, **attrs})
             + ">"
         )
-        return self._field(name, label, control, help, error, wrapper_class)
+        return self._field(name, label, control, help, error, wrapper_class, field_id=field_id)
 
     def textarea(self, name: str, label: Optional[str] = None, value: Any = None, required: bool = False,
                  help: Optional[str] = None, error: Optional[str] = None, rows: int = 4,
                  wrapper_class: str = "", **attrs) -> Markup:
         css = attrs.pop("class_", None) or INPUT_CLASS
-        field_id = f"{self.prefix}-{name}"
+        field_id = str(attrs.pop("id", None) or f"{self.prefix}-{name}")
         control = (
             f'<textarea id="{esc(field_id)}" name="{esc(name)}"'
             + _attrs({"rows": rows, "required": required, "class": css, **attrs})
             + f">{esc('' if value is None else str(value))}</textarea>"
         )
-        return self._field(name, label, control, help, error, wrapper_class)
+        return self._field(name, label, control, help, error, wrapper_class, field_id=field_id)
 
     def select(self, name: str, options: Any, label: Optional[str] = None, value: Any = None,
                required: bool = False, help: Optional[str] = None, error: Optional[str] = None,
@@ -115,17 +115,17 @@ class UI:
         for key, text in items:
             selected = " selected" if value is not None and str(key) == str(value) else ""
             opts.append(f'<option value="{esc(str(key))}"{selected}>{esc(str(_translate(str(text), self.trans)))}</option>')
-        field_id = f"{self.prefix}-{name}"
+        field_id = str(attrs.pop("id", None) or f"{self.prefix}-{name}")
         control = (
             f'<select id="{esc(field_id)}" name="{esc(name)}"'
             + _attrs({"required": required, "class": css, **attrs}) + ">" + "".join(opts) + "</select>"
         )
-        return self._field(name, label, control, help, error, wrapper_class)
+        return self._field(name, label, control, help, error, wrapper_class, field_id=field_id)
 
     def checkbox(self, name: str, label: Optional[str] = None, checked: bool = False, value: str = "1",
                  unchecked: Optional[str] = "0", help: Optional[str] = None, error: Optional[str] = None,
                  **attrs) -> Markup:
-        field_id = f"{self.prefix}-{name}"
+        field_id = str(attrs.pop("id", None) or f"{self.prefix}-{name}")
         control = (
             f'<label class="inline-flex items-center gap-2 text-sm cursor-pointer">'
             f'<input type="checkbox" id="{esc(field_id)}" name="{esc(name)}"'
@@ -133,7 +133,7 @@ class UI:
                       "class": "w-4 h-4 accent-lila-700 dark:accent-lila-300", **attrs})
             + f'> <span>{esc(_translate(label, self.trans) or "")}</span></label>'
         )
-        return self._field(name, None, control, help, error)
+        return self._field(name, None, control, help, error, field_id=field_id)
 
     def button(self, text: str, variant: str = "primary", type: str = "button", **attrs) -> Markup:
         css = attrs.pop("class_", None) or f"btn btn-{variant}"
@@ -318,7 +318,7 @@ def render_form(
             parts.append(ui.select(name, w["options"], value=value, required=w["required"],
                                    placeholder=w["placeholder"] or ("—" if w["optional"] else None), **common, **w["attrs"]))
         elif w["control"] == "checkbox":
-            parts.append(ui.checkbox(name, w["label"], checked=bool(value), help=w["help"], error=errors.get(name)))
+            parts.append(ui.checkbox(name, w["label"], checked=bool(value), help=w["help"], error=errors.get(name), **w["attrs"]))
         elif w["control"] == "textarea":
             parts.append(ui.textarea(name, value=value, required=w["required"], **common, **w["attrs"]))
         elif w["type"] == "hidden":

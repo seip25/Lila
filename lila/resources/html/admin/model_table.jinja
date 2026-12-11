@@ -23,7 +23,12 @@
           </h2>
           <p class="text-xs text-slate-400 font-semibold mt-1">Live Database CRUD &amp; Telemetry</p>
         </div>
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-3">
+          {% if soft_delete %}
+          <button type="button" id="trashToggleBtn" data-onclick="toggleTrashView" class="btn bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs px-3.5 py-2 cursor-pointer">
+            <span>🗑️</span> View Deleted
+          </button>
+          {% endif %}
           <a href="{{ admin_prefix | default('/admin') }}/api/{{ model_plural }}/export" target="_blank" data-no-router class="btn bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs px-3.5 py-2">
             <span>📥</span> Export CSV
           </a>
@@ -89,9 +94,10 @@
 
       <script{{ nonce_attr | default('') }}>
         (function() {
-          const ADMIN_PREFIX = {{ admin_prefix | default('/admin') | tojson }};
-          const MODEL_PLURAL = {{ model_plural | tojson }};
-          let dataTableInstance = null;
+          var ADMIN_PREFIX = {{ admin_prefix | default('/admin') | tojson }};
+          var MODEL_PLURAL = {{ model_plural | tojson }};
+          var dataTableInstance = null;
+          var showingDeleted = false;
 
           function renderAdminTable(data) {
             if (!document.getElementById('table')) return;
@@ -108,8 +114,11 @@
               rowsPerPage: 10,
               search: true,
               pagination: true,
-              edit: (e, item) => openEditModal(item),
-              delete: (e, item) => deleteRecord(item),
+              edit: function(e, item) { return openEditModal(item); },
+              delete: function(e, item) {
+                return showingDeleted ? restoreRecord(item) : deleteRecord(item);
+              },
+              labels: showingDeleted ? { delete: 'Restore' } : undefined,
               headerTitles: { "id": "ID" },
               summaryFields: ['id']
             });
@@ -118,21 +127,47 @@
 
           async function loadData() {
             try {
-              const res = await Http(`${ADMIN_PREFIX}/api/${MODEL_PLURAL}`);
-              const rows = Array.isArray(res) ? res : (res && (res.items || res.data)) || [];
+              var qs = showingDeleted ? '?show_deleted=1' : '';
+              var res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + qs);
+              var rows = Array.isArray(res) ? res : (res && (res.items || res.data)) || [];
               renderAdminTable(rows);
             } catch (err) {
               console.error(err);
             }
           }
 
+          window.toggleTrashView = function() {
+            showingDeleted = !showingDeleted;
+            var btn = document.getElementById('trashToggleBtn');
+            if (btn) {
+              btn.innerHTML = showingDeleted ? '<span>📋</span> View Active' : '<span>🗑️</span> View Deleted';
+            }
+            loadData();
+          };
+
+          window.restoreRecord = async function(item) {
+            var id = typeof item === 'object' ? item.id : item;
+            if (!confirm('Restore record #' + id + '?')) return;
+            try {
+              var res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + '/' + id + '/restore', 'POST', {});
+              if (res && res.success) {
+                lila('toast', { title: 'Restored', description: 'Record #' + id + ' restored.', type: 'success' });
+                loadData();
+              } else {
+                lila('toast', { title: 'Error', description: (res && res.message) || 'Restore failed', type: 'error' });
+              }
+            } catch (err) {
+              lila('toast', { title: 'Error', description: err.message, type: 'error' });
+            }
+          };
+
           window.openCreateModal = function() {
-            const modal = document.getElementById('recordModal');
+            var modal = document.getElementById('recordModal');
             if (!modal) return;
             document.getElementById('modalTitle').textContent = 'New {{ model_name.capitalize() }}';
             document.getElementById('recordId').value = '';
             document.getElementById('recordForm').reset();
-            const pwInput = document.getElementById('field_password');
+            var pwInput = document.getElementById('field_password');
             if (pwInput) {
               pwInput.required = true;
               pwInput.placeholder = '••••••••';
@@ -141,19 +176,19 @@
           };
 
           window.openEditModal = async function(item) {
-            const modal = document.getElementById('recordModal');
+            var modal = document.getElementById('recordModal');
             if (!modal) return;
-            const id = typeof item === 'object' ? item.id : item;
+            var id = typeof item === 'object' ? item.id : item;
             try {
-              const res = await Http(`${ADMIN_PREFIX}/api/${MODEL_PLURAL}/${id}`);
-              const data = res.item || res.data || res;
-              document.getElementById('modalTitle').textContent = `Edit {{ model_name.capitalize() }} #${id}`;
+              var res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + '/' + id);
+              var data = res.item || res.data || res;
+              document.getElementById('modalTitle').textContent = 'Edit {{ model_name.capitalize() }} #' + id;
               document.getElementById('recordId').value = id;
-              for (const [key, val] of Object.entries(data || {})) {
-                const input = document.getElementById(`field_${key}`);
-                if (input) input.value = val !== null && val !== undefined ? val : '';
-              }
-              const pwInput = document.getElementById('field_password');
+              Object.entries(data || {}).forEach(function(pair) {
+                var input = document.getElementById('field_' + pair[0]);
+                if (input) input.value = pair[1] !== null && pair[1] !== undefined ? pair[1] : '';
+              });
+              var pwInput = document.getElementById('field_password');
               if (pwInput) {
                 pwInput.required = false;
                 pwInput.placeholder = 'Leave blank to keep current';
@@ -166,10 +201,10 @@
           };
 
           window.deleteRecord = async function(item) {
-            const id = typeof item === 'object' ? item.id : item;
-            if (!confirm(`Are you sure you want to delete #${id}?`)) return;
+            var id = typeof item === 'object' ? item.id : item;
+            if (!confirm('Are you sure you want to delete #' + id + '?')) return;
             try {
-              const res = await Http(`${ADMIN_PREFIX}/api/${MODEL_PLURAL}/${id}`, 'DELETE');
+              var res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + '/' + id, 'DELETE');
               if (res && res.success) {
                 lila('toast', { title: 'Deleted', description: res.message || 'Record removed.', type: 'success' });
                 loadData();
@@ -181,19 +216,19 @@
             }
           };
 
-          const formEl = document.getElementById('recordForm');
+          var formEl = document.getElementById('recordForm');
           if (formEl) {
             formEl.onsubmit = async function(e) {
               e.preventDefault();
-              const formData = Object.fromEntries(new FormData(e.target));
-              const id = formData.id;
+              var formData = Object.fromEntries(new FormData(e.target));
+              var id = formData.id;
               delete formData.id;
               try {
-                let res;
+                var res;
                 if (id) {
-                  res = await Http(`${ADMIN_PREFIX}/api/${MODEL_PLURAL}/${id}`, 'PUT', formData);
+                  res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + '/' + id, 'PUT', formData);
                 } else {
-                  res = await Http(`${ADMIN_PREFIX}/api/${MODEL_PLURAL}`, 'POST', formData);
+                  res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL, 'POST', formData);
                 }
                 if (res && res.success) {
                   lila('toast', { title: 'Success', description: res.message || 'Saved successfully', type: 'success' });
@@ -209,7 +244,7 @@
           }
 
           function initModelTable() {
-            let initialData = {{ items_json | tojson }};
+            var initialData = {{ items_json | tojson }};
             if (typeof initialData === 'string') {
               try { initialData = JSON.parse(initialData); } catch (e) { initialData = []; }
             }

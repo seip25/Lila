@@ -1,0 +1,22 @@
+<div class="flex-1 flex flex-col items-center justify-center p-4">
+  <div class="max-w-md w-full bg-surface dark:bg-surface-dark border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-sm text-center space-y-6">
+    <div class="w-20 h-20 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl flex items-center justify-center mx-auto shadow-sm">
+      <span class="text-4xl">🚫</span>
+    </div>
+
+    <div class="space-y-1">
+      <h1 class="text-6xl font-black bg-gradient-to-r from-lila-800 via-lila-700 to-lila-500 dark:from-[#e5c2ff] dark:via-lila-300 dark:to-indigo-400 bg-clip-text text-transparent leading-none">405</h1>
+      <h2 class="text-xl font-bold tracking-tight text-slate-800 dark:text-slate-100">{{ translate['method_not_allowed'] | default('Method Not Allowed') }}</h2>
+    </div>
+
+    <p class="text-sm text-slate-500 dark:text-slate-400 leading-relaxed max-w-xs mx-auto">
+      {{ translate['method_not_allowed_desc'] | default('The HTTP method used for this request is not supported on this route.') }}
+    </p>
+
+    <div class="pt-2">
+      <a href="/" class="btn btn-primary w-full shadow-md py-3 text-sm">
+        {{ translate['go_back_home'] | default(translate['back'] | default('Go Back Home')) }}
+      </a>
+    </div>
+  </div>
+</div>

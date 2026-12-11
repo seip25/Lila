@@ -101,6 +101,13 @@ class CSRF:
         return secrets.compare_digest(str(expected), str(token))
 
     @staticmethod
+    def rotate(request: Request) -> str:
+        """Generates a fresh CSRF token (call after login/privilege change)."""
+        token = secrets.token_urlsafe(32)
+        request.state.csrf_token = token
+        return token
+
+    @staticmethod
     async def verify_async(request: Request, submitted_token: Optional[str] = None) -> bool:
         """Verifies a CSRF token, parsing JSON/form bodies when needed."""
         expected = CSRF._expected(request)
@@ -115,7 +122,7 @@ class CSRF:
         if token:
             return secrets.compare_digest(str(expected), str(token))
 
-        content_type = request.headers.get("content-type", "")
+        content_type = request.headers.get("content-type", "").lower()
         try:
             if "application/json" in content_type:
                 data = await request.json()

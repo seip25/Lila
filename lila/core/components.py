@@ -35,19 +35,8 @@ _PROTECTED_RE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 
-_ATTR_SPAN = r"(?:\s+[^\s=<>\"'/]+(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s<>\"']+))?)*"
-
-_SELF_CLOSING_RE = re.compile(
-    rf"<x-([a-zA-Z0-9_.:-]+)({_ATTR_SPAN})\s*/>",
-    re.DOTALL,
-)
-
-_PAIRED_RE = re.compile(
-    rf"<x-(?!slot\b)([a-zA-Z0-9_.:-]+)({_ATTR_SPAN})\s*>"
-    r"((?:(?!<x-(?!slot\b)[a-zA-Z0-9_.:-]+).)*?)"
-    r"</x-\1\s*>",
-    re.DOTALL,
-)
+_TAG_NAME_RE = re.compile(r"[a-zA-Z0-9_.:-]+")
+_CLOSE_TAG_RE = re.compile(r"</x-([a-zA-Z0-9_.:-]+)\s*>")
 
 _SLOT_RE = re.compile(
     r"<x-slot\s+name=[\"']([a-zA-Z0-9_-]+)[\"']\s*>(.*?)</x-slot\s*>",
@@ -188,6 +177,139 @@ def _pad_newlines(replacement: str, original: str) -> str:
     return replacement
 
 
+def _scan_open_tag(text: str, start: int) -> Optional[Tuple[str, str, int, bool]]:
+    """Scans ``<x-name ...>`` or ``<x-name .../>`` respecting quoted attribute values.
+
+    Returns ``(name, raw_attrs, end_index, self_closing)`` or ``None`` if not a valid tag.
+    """
+    if not text.startswith("<x-", start):
+        return None
+    name_m = _TAG_NAME_RE.match(text, start + 3)
+    if not name_m:
+        return None
+    name = name_m.group(0)
+    pos = name_m.end()
+    n = len(text)
+    if pos < n and text[pos] not in " \t\r\n/>":
+        return None
+
+    attr_start = pos
+    quote: Optional[str] = None
+    while pos < n:
+        ch = text[pos]
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            pos += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            pos += 1
+            continue
+        if ch == "/" and pos + 1 < n and text[pos + 1] == ">":
+            return name, text[attr_start:pos], pos + 2, True
+        if ch == ">":
+            return name, text[attr_start:pos], pos + 1, False
+        pos += 1
+    return None
+
+
+def _find_matching_close(text: str, name: str, search_from: int) -> Optional[Tuple[int, int]]:
+    """Finds the matching ``</x-name>`` accounting for nested ``<x-name>`` tags."""
+    depth = 1
+    pos = search_from
+    n = len(text)
+    while pos < n:
+        next_open = text.find(f"<x-{name}", pos)
+        next_close = text.find(f"</x-{name}", pos)
+        if next_close == -1:
+            return None
+        if next_open != -1 and next_open < next_close:
+            scanned = _scan_open_tag(text, next_open)
+            if scanned and scanned[0] == name:
+                if not scanned[3]:
+                    depth += 1
+                pos = scanned[2]
+                continue
+            pos = next_open + 3
+            continue
+        close_m = _CLOSE_TAG_RE.match(text, next_close)
+        if close_m and close_m.group(1) == name:
+            depth -= 1
+            if depth == 0:
+                return next_close, close_m.end()
+            pos = close_m.end()
+            continue
+        pos = next_close + 4
+    return None
+
+
+def _compile_x_tags(text: str, slot_counter: List[int]) -> str:
+    """Recursively compiles ``<x-*>`` tags (excluding ``<x-slot>``) from left to right."""
+    out: List[str] = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        idx = text.find("<x-", pos)
+        if idx == -1:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:idx])
+        scanned = _scan_open_tag(text, idx)
+        if scanned is None:
+            out.append("<x-")
+            pos = idx + 3
+            continue
+        name, raw_attrs, open_end, self_closing = scanned
+        if name == "slot":
+            # Leave <x-slot> intact for its enclosing component to extract.
+            out.append(text[idx:open_end])
+            pos = open_end
+            continue
+
+        props_expr, extra_expr = _parse_tag_attrs(raw_attrs)
+        if self_closing:
+            call_expr = f"{{{{ _lila_component({_py_str(name)}, {props_expr}, {extra_expr}) }}}}"
+            out.append(_pad_newlines(call_expr, text[idx:open_end]))
+            pos = open_end
+            continue
+
+        close_span = _find_matching_close(text, name, open_end)
+        if close_span is None:
+            out.append(text[idx:open_end])
+            pos = open_end
+            continue
+
+        close_start, close_end = close_span
+        inner = text[open_end:close_start]
+        # Compile nested components inside inner first (preserving direct <x-slot> tags).
+        inner_compiled = _compile_x_tags(inner, slot_counter)
+
+        slot_sets: List[str] = []
+        slot_entries: List[str] = []
+
+        def _extract_slot(sm: "re.Match[str]") -> str:
+            sname = sm.group(1)
+            sbody = sm.group(2)
+            var = f"__lila_slot_{slot_counter[0]}"
+            slot_counter[0] += 1
+            slot_sets.append(f"{{% set {var} %}}{sbody}{{% endset %}}")
+            slot_entries.append(f"{_py_str(sname)}: {var}")
+            return "\n" * sm.group(0).count("\n")
+
+        body = _SLOT_RE.sub(_extract_slot, inner_compiled)
+        slots_expr = "{" + ", ".join(slot_entries) + "}"
+        prefix = "".join(slot_sets)
+        open_nl = "\n" * text[idx:open_end].count("\n")
+        out.append(
+            f"{prefix}{{% call _lila_component({_py_str(name)}, {props_expr}, {extra_expr}, {slots_expr}) %}}"
+            f"{open_nl}{body}"
+            f"{{% endcall %}}"
+        )
+        pos = close_end
+    return "".join(out)
+
+
 def preprocess_components(source: str) -> str:
     """Compiles ``<x-*>`` tags in Jinja templates into ``_lila_component()`` calls."""
     if "<x-" not in source:
@@ -201,52 +323,7 @@ def preprocess_components(source: str) -> str:
         return f"__LILA_COMP_PROT_{idx}__"
 
     text = _PROTECTED_RE.sub(_stash, source)
-    slot_counter = 0
-
-    for _ in range(20):
-        changed = False
-
-        def _replace_self(match: "re.Match[str]") -> str:
-            nonlocal changed
-            changed = True
-            name = match.group(1)
-            props_expr, extra_expr = _parse_tag_attrs(match.group(2))
-            call_expr = f"{{{{ _lila_component({_py_str(name)}, {props_expr}, {extra_expr}) }}}}"
-            return _pad_newlines(call_expr, match.group(0))
-
-        text = _SELF_CLOSING_RE.sub(_replace_self, text)
-
-        def _replace_paired(match: "re.Match[str]") -> str:
-            nonlocal changed, slot_counter
-            changed = True
-            name = match.group(1)
-            inner = match.group(3)
-            props_expr, extra_expr = _parse_tag_attrs(match.group(2))
-            slot_sets: List[str] = []
-            slot_entries: List[str] = []
-
-            def _extract_slot(sm: "re.Match[str]") -> str:
-                nonlocal slot_counter
-                sname = sm.group(1)
-                sbody = sm.group(2)
-                var = f"__lila_slot_{slot_counter}"
-                slot_counter += 1
-                slot_sets.append(f"{{% set {var} %}}{sbody}{{% endset %}}")
-                slot_entries.append(f"{_py_str(sname)}: {var}")
-                return "\n" * sm.group(0).count("\n")
-
-            body = _SLOT_RE.sub(_extract_slot, inner)
-            slots_expr = "{" + ", ".join(slot_entries) + "}"
-            prefix = "".join(slot_sets)
-            return (
-                f"{prefix}{{% call _lila_component({_py_str(name)}, {props_expr}, {extra_expr}, {slots_expr}) %}}"
-                f"{body}"
-                f"{{% endcall %}}"
-            )
-
-        text = _PAIRED_RE.sub(_replace_paired, text)
-        if not changed:
-            break
+    text = _compile_x_tags(text, [0])
 
     for idx, original in enumerate(protected):
         text = text.replace(f"__LILA_COMP_PROT_{idx}__", original)

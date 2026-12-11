@@ -60,10 +60,18 @@ def _discover_paths() -> Set[str]:
 def default_seo(
     ctx: typer.Context,
     domain: Optional[str] = typer.Option(None, "--domain", "-d", help="Base production domain"),
+    extra_paths: Optional[str] = typer.Option(None, "--paths", help="Comma-separated extra paths"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags"),
 ):
     """Generate both sitemap.xml and robots.txt."""
     if ctx.invoked_subcommand is None:
-        sitemap(domain=domain, extra_paths=None)
+        from lila.cli._prompts import ask_text, banner, is_interactive
+
+        if is_interactive(yes) and domain is None and extra_paths is None:
+            banner("Lila SEO Generator", "Creates public/sitemap.xml and public/robots.txt.")
+            domain = ask_text("Production base URL", default=_get_base_url())
+            extra_paths = ask_text("Extra paths to include (comma-separated, optional)", default="") or None
+        sitemap(domain=domain, extra_paths=extra_paths)
         robots(domain=domain)
 
 

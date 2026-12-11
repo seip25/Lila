@@ -83,6 +83,10 @@ class LocalStorage:
     def exists(self, key: str) -> bool:
         return os.path.isfile(self._path(key))
 
+    def get_bytes(self, key: str) -> bytes:
+        with open(self._path(key), "rb") as fh:
+            return fh.read()
+
     # async wrappers
     async def put_file_async(self, local_path: str, key: str, content_type: Optional[str] = None) -> str:
         return await asyncio.to_thread(self.put_file, local_path, key, content_type)
@@ -95,6 +99,12 @@ class LocalStorage:
 
     async def delete_async(self, key: str) -> bool:
         return await asyncio.to_thread(self.delete, key)
+
+    async def exists_async(self, key: str) -> bool:
+        return await asyncio.to_thread(self.exists, key)
+
+    async def get_bytes_async(self, key: str) -> bytes:
+        return await asyncio.to_thread(self.get_bytes, key)
 
 
 class S3Storage(LocalStorage):
@@ -168,6 +178,10 @@ class S3Storage(LocalStorage):
         except Exception:
             return False
 
+    def get_bytes(self, key: str) -> bytes:
+        resp = self.client.get_object(Bucket=self.bucket, Key=self._key(key))
+        return resp["Body"].read()
+
     async def url_async(self, key: str, expires: Optional[int] = None) -> str:
         return await asyncio.to_thread(self.url, key, expires)
 
@@ -191,3 +205,11 @@ def storage(driver: Optional[str] = None):
 def set_storage(instance: Any, driver: Optional[str] = None) -> None:
     """Replace the storage (tests, custom drivers)."""
     _STORAGE[(driver or instance.driver).lower()] = instance
+
+
+def reset_storage(driver: Optional[str] = None) -> None:
+    """Clear cached storage instance(s) (useful in tests or after env reload)."""
+    if driver is None:
+        _STORAGE.clear()
+    else:
+        _STORAGE.pop(driver.lower(), None)

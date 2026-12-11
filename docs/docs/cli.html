@@ -248,11 +248,18 @@ lila model list-models</code></pre>
             </div>
 
             <div class="bg-slate-50 dark:bg-[#100d1c] border border-slate-200/50 dark:border-[#261f3d] rounded-2xl p-6 mt-4 mb-6">
-                <h3 class="text-lg font-bold text-slate-900 dark:text-white font-heading mb-3">Generated Model</h3>
-                <p class="text-sm text-slate-600 dark:text-slate-300 mb-4">
-                    The template includes an indexed primary key, a <code>name</code> column, the
-                    <code>active</code> soft-delete flag and <code>created_at</code>. Edit the file to add
-                    your own columns; then run <code>lila migrate</code> (it also adds missing columns).
+                <h3 class="text-lg font-bold text-slate-900 dark:text-white font-heading mb-3">Interactive CLI Wizards</h3>
+                <p class="text-sm text-slate-600 dark:text-slate-300 mb-3">
+                    Generator and build commands (<code>lila init</code>, <code>lila model</code>, <code>lila crud</code>,
+                    <code>lila auth</code>, <code>lila admin</code>, <code>lila react init</code>, <code>lila backup</code>,
+                    <code>lila seo</code>, <code>lila desktop build</code>, <code>lila deploy setup</code>) guide you
+                    interactively when invoked in a terminal without explicit flags. In CI or scripts, pass
+                    <code>--yes</code> (<code>-y</code>) or explicit options to skip prompts.
+                </p>
+                <p class="text-sm text-slate-600 dark:text-slate-300">
+                    <code>lila model</code> also lets you define typed columns interactively or via
+                    <code>--fields "title:str,price:float,notes:text?,sku:str!"</code> (supports <code>?</code> nullable
+                    and <code>!</code> unique).
                 </p>
             </div>
 
@@ -260,7 +267,8 @@ lila model list-models</code></pre>
             <div class="space-y-4 mt-8">
                 <h2>Scaffold Generator</h2>
                 <p>
-                    Generate a full CRUD scaffold (Pydantic API + HTML DataTable) from an existing model.
+                    Run <code>lila crud</code> interactively to pick from models discovered in <code>app/models/</code>,
+                    choose Jinja2 vs React, and toggle <code>auth=True</code> protection — or pass flags directly.
                 </p>
             </div>
 
@@ -275,12 +283,12 @@ lila model list-models</code></pre>
                 </div>
                 <div class="overflow-x-auto p-4 md:p-6 text-sm text-gray-200">
                     <pre><code class="language-bash">
+# Interactive model picker wizard
+lila crud
 
-# Generate scaffold from model (alias: lila-scaffold-crud)
-lila crud --model Product
-
-# Custom route slug
-lila crud --model Product --name products
+# Non-interactive examples
+lila crud --model Product --auth --yes
+lila crud --model Product --name products --react --auth --yes
 </code></pre>
                 </div>
             </div>

@@ -55,7 +55,9 @@ class WebSocketHub:
             return
 
         def _listener():
-            while True:
+            from lila.core.sse import is_shutting_down
+
+            while not is_shutting_down():
                 r = Cache._get_redis_pubsub_sync()
                 if not r:
                     time.sleep(5)
@@ -64,7 +66,7 @@ class WebSocketHub:
                 try:
                     ps = r.pubsub()
                     ps.subscribe("lila:ws:pubsub")
-                    while True:
+                    while not is_shutting_down():
                         msg = ps.get_message(ignore_subscribe_messages=True, timeout=1.0)
                         if not msg or msg.get("type") != "message":
                             continue

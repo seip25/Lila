@@ -115,10 +115,11 @@ def _update_gitignore() -> None:
 
 @app.command("init")
 def init(
-    install: bool = typer.Option(False, "--install", help="Run npm install afterwards."),
+    install: Optional[bool] = typer.Option(None, "--install/--no-install", help="Run npm install afterwards."),
     force: bool = typer.Option(False, "--force", help="Overwrite existing files (a .bak copy is kept)."),
-    routes: bool = typer.Option(True, "--routes/--no-routes", help="Register the example routes in main.py."),
-    js: bool = typer.Option(False, "--js", help="JavaScript (.jsx) instead of TypeScript (.tsx, default)."),
+    routes: Optional[bool] = typer.Option(None, "--routes/--no-routes", help="Register the example routes in main.py."),
+    js: Optional[bool] = typer.Option(None, "--js/--ts", help="JavaScript (.jsx) instead of TypeScript (.tsx, default)."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags."),
 ):
     """Add React + Vite (TypeScript by default) to the current Lila project.
 
@@ -126,18 +127,39 @@ def init(
     if not os.path.exists("main.py"):
         typer.secho("❌ main.py not found. Run this inside a Lila project (lila init).", fg=typer.colors.RED)
         raise typer.Exit(code=1)
-    variant = "js" if js else "ts"
-    typer.secho(f"⚛️  Adding React + Vite ({'JavaScript' if js else 'TypeScript'}) to this project...", fg=typer.colors.CYAN)
+
+    from lila.cli._prompts import ask_choice, ask_confirm, banner, is_interactive
+
+    if is_interactive(yes) and install is None and routes is None and js is None:
+        banner("Lila React + Vite Setup Wizard", "Configure your React frontend integration.")
+        lang = ask_choice(
+            "Language",
+            [
+                ("ts", "TypeScript (.tsx) with automatic Pydantic/Model type generation (recommended)"),
+                ("js", "JavaScript (.jsx)"),
+            ],
+            default="ts",
+        )
+        js = lang == "js"
+        routes = ask_confirm("Register example React routes (/react and /app) in main.py?", default=True)
+        install = ask_confirm("Run `npm install` now?", default=bool(_npm()))
+
+    use_js = bool(js)
+    include_routes = True if routes is None else bool(routes)
+    run_install = bool(install)
+
+    variant = "js" if use_js else "ts"
+    typer.secho(f"⚛️  Adding React + Vite ({'JavaScript' if use_js else 'TypeScript'}) to this project...", fg=typer.colors.CYAN)
     _copy_scaffold(force, variant)
     _update_gitignore()
-    if routes:
+    if include_routes:
         from lila.cli._patch import patch_main
 
         if patch_main("main.py", IMPORT_STMT, INCLUDE_STMT):
             typer.echo("   ~ main.py: react_router included")
     if variant == "ts":
         write_types(quiet=True)
-    if install:
+    if run_install:
         _ensure_install(_require_npm(), True)
     typer.secho("\n✅ React is ready.", fg=typer.colors.GREEN)
     typer.echo("   lila react dev     → http://127.0.0.1:8000/react (pages) and /app (SPA), with HMR")

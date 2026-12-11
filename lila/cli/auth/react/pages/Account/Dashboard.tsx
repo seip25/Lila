@@ -1,19 +1,54 @@
-import { useT } from "@lila";
+import { Link, useT } from "@lila";
 import type { ReactElement } from "react";
 import AppShell from "../../components/AppShell";
 import type { SessionUser } from "../../components/Auth";
-import { Card } from "../../components/ui";
+import { Badge, Card } from "../../components/ui";
 
-// GET /dashboard (login_required) -> react_render(request, "Account/Dashboard", {"user": session})
-export default function Dashboard({ user }: { user: SessionUser }) {
+interface TwoFactorInfo {
+  enabled: boolean;
+  backup_codes_remaining: number;
+}
+
+// GET /dashboard (login_required) -> react_render(request, "Account/Dashboard", {"user": session, "two_factor": ...})
+export default function Dashboard({
+  user,
+  two_factor,
+}: {
+  user: SessionUser;
+  two_factor?: TwoFactorInfo;
+}) {
   const t = useT();
+  const enabled = Boolean(two_factor?.enabled);
   return (
-    <Card>
-      <h1 className="mb-2 text-3xl font-black tracking-tight">
-        {t("welcome", "Welcome")}, {user.name}!
-      </h1>
-      <p className="text-sm text-muted-foreground">{user.email}</p>
-    </Card>
+    <div className="space-y-6">
+      <Card>
+        <h1 className="mb-2 text-3xl font-black tracking-tight">
+          {t("welcome", "Welcome")}, {user.name}!
+        </h1>
+        <p className="text-sm text-muted-foreground">{user.email}</p>
+      </Card>
+
+      <Card
+        title={
+          <span className="flex items-center gap-2">
+            <span>🔐 {t("two_factor_auth", "Google Authenticator (2FA)")}</span>
+            <Badge tone={enabled ? "success" : "warning"} soft>
+              {enabled ? t("enabled", "Active") : t("disabled", "Off")}
+            </Badge>
+          </span>
+        }
+        description={
+          enabled
+            ? `${t("two_factor_active_desc", "Your account is protected with Google Authenticator.")} (${two_factor?.backup_codes_remaining ?? 0} ${t("recovery_codes_left", "recovery codes left")})`
+            : t("two_factor_off_desc", "Add an extra layer of protection to your account with Google Authenticator.")
+        }
+        actions={
+          <Link href="/profile" className="btn-primary btn-sm">
+            {enabled ? t("manage_2fa", "Manage 2FA") : t("enable_2fa", "Enable 2FA")}
+          </Link>
+        }
+      />
+    </div>
   );
 }
 

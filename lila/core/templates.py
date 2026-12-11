@@ -249,7 +249,8 @@ def _asset_version(path: str) -> str:
 def public(asset_path: str) -> str:
     """Resolves a public static asset URL with manifest mapping and instant cache."""
     orig_clean = asset_path.lstrip("/\\")
-    if orig_clean in _PUBLIC_CACHE:
+    debug_now = is_debug()
+    if not debug_now and orig_clean in _PUBLIC_CACHE:
         return _PUBLIC_CACHE[orig_clean]
 
     clean = orig_clean
@@ -260,7 +261,7 @@ def public(asset_path: str) -> str:
 
     app_url = str(ENV_CONFIG.get("APP_URL", "") or "").rstrip("/")
     resolved = f"/{clean}"
-    if app_url and not is_debug():
+    if app_url and not debug_now:
         resolved = f"{app_url}{resolved}"
 
     # Cache-busting: use the file mtime. In production this is stable per deploy.
@@ -269,7 +270,8 @@ def public(asset_path: str) -> str:
     if version:
         resolved = f"{resolved}?v={version}"
 
-    _PUBLIC_CACHE[orig_clean] = resolved
+    if not debug_now:
+        _PUBLIC_CACHE[orig_clean] = resolved
     return resolved
 
 
@@ -414,7 +416,10 @@ def datatable(
     breakpoint: int = 768,
     edit: Optional[str] = None,
     delete: Optional[str] = None,
-    exclude: Any = ("password", "token", "hash"),
+    exclude: Any = (
+        "password", "password_hash", "hashed_password", "token", "hash",
+        "secret", "api_key", "totp_secret", "totp_backup_codes",
+    ),
     css_class: str = "",
 ) -> Markup:
     """Renders a ResponsiveDataTable from Jinja with an automatic unique id.
@@ -935,6 +940,11 @@ def render(
     flashes = get_flashes(request, consume=True)
     ctx["flashes"] = flashes
 
+    # Keep Jinja auto_reload synchronized when ConfigLoader.load() runs after import.
+    debug_now = is_debug()
+    if jinja_env.auto_reload != debug_now:
+        jinja_env.auto_reload = debug_now
+
     try:
         tmpl = None
         last_error = None
@@ -1015,6 +1025,7 @@ def render_markdown(
     context: Optional[dict] = None,
     css_files: Optional[List[str]] = None,
     js_files: Optional[List[str]] = None,
+    sanitize: bool = True,
 ) -> HTMLResponse:
     """Renders a markdown document wrapped in the markdown layout."""
     base_dir = os.path.realpath(get_base_path("resources", "markdown"))
@@ -1034,6 +1045,10 @@ def render_markdown(
         import markdown  # optional extra: pip install "lila-framework[markdown]"
 
         html_content = markdown.markdown(md_text, extensions=["extra", "codehilite"])
+        if sanitize:
+            from lila.core.security import Security
+
+            html_content = Security.sanitize_str(html_content)
     except ImportError:
         html_content = (
             '<div class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">'
@@ -1044,15 +1059,30 @@ def render_markdown(
     ctx = get_base_context(request)
     if context:
         ctx.update(context)
+    csrf_token = CSRF.generate(request)
+    ctx["csrf_token"] = csrf_token
+    ctx["csrf_input"] = Markup(
+        f'<input type="hidden" name="_csrf" id="csrf" value="{html.escape(csrf_token)}" />'
+    )
     ctx["content"] = html_content
     ctx["css_files"] = css_files or []
     ctx["js_files"] = js_files or []
 
     try:
         tmpl = jinja_env.get_template("markdown/layout.jinja")
-        return HTMLResponse(tmpl.render(ctx))
+        response = HTMLResponse(tmpl.render(ctx))
     except Exception:
-        return HTMLResponse(html_content)
+        response = HTMLResponse(html_content)
+    response.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=CSRF.sign(csrf_token),
+        max_age=CSRF_MAX_AGE,
+        httponly=True,
+        secure=str(ENV_CONFIG.get("APP_URL", "") or "").lower().startswith("https://"),
+        samesite="lax",
+        path="/",
+    )
+    return response
 
 
 # v1-compatible alias (documented in older guides).

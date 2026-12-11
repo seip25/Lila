@@ -870,6 +870,51 @@ async def manual_parse_endpoint(request: Request):
                 </div>
             </div>
 
+            <h3>Dependency Injection (<code>Depends</code>), Per-Route ETag / Cache-Control &amp; Custom Error Pages</h3>
+            <p>
+                Lila provides lightweight FastAPI-style <code>Depends()</code> (sync, async, and generator
+                dependencies with automatic teardown and per-request caching), per-route HTTP caching
+                headers (<code>etag=True</code>, <code>max_age=60</code>, <code>cache_control="..."</code>)
+                that compose cleanly with <code>cache=</code> / <code>cache_public=</code>, and themed
+                <code>403</code>/<code>404</code>/<code>405</code>/<code>500</code> error templates
+                (overridable under <code>resources/html/{code}.jinja</code>) with automatic JSON fallback for API routes.
+            </p>
+            <div class="bg-gray-900 rounded-lg shadow-2xl font-mono text-sm overflow-hidden mb-4 mt-4">
+                <div class="editor-content bg-gray-900 dark:bg-black">
+                    <pre><code class="language-python">from lila.core.depends import Depends
+from lila.core.routing import Router
+from lila.core.request import Request
+from lila.core.signed_url import SignedURL
+from lila.core.webhooks import Webhook
+
+router = Router(prefix="/api")
+
+async def current_org(request: Request):
+    return request.headers.get("X-Org-Id", "default")
+
+@router.get(
+    "/catalog",
+    cache=60,
+    cache_public=True,
+    etag=True,                # weak ETag + 304 Not Modified (skipped for CSP-nonced HTML)
+    max_age=60,               # emits Cache-Control: public, max-age=60
+    rate_limit=(120, 60),
+    rate_limit_key=lambda req: req.headers.get("X-Org-Id") or "anon",
+)
+async def catalog(request: Request, org: str = Depends(current_org)):
+    return {"org": org, "items": []}
+
+# Expiring signed download URLs (HMAC-SHA256)
+download_link = SignedURL.sign("/files/invoice-42.pdf", expires_in=300)
+
+# Webhook verification (Lila, Stripe, GitHub)
+@router.post("/webhooks/stripe")
+async def stripe_hook(request: Request):
+    payload = await Webhook.verify_request(request, secret="whsec_...", provider="stripe")
+    return {"received": True, "bytes": len(payload)}</code></pre>
+                </div>
+            </div>
+
         </article>
     </main>
 

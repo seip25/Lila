@@ -50,6 +50,7 @@ from lila.core.logger import Logger
 from lila.core.request import Request
 from lila.core.responses import JSONResponse
 from lila.core.routing import Router
+from lila.core.security import get_client_ip
 from lila.core.session import Session
 from lila.core.tasks import task
 
@@ -322,10 +323,10 @@ async def _is_admin_or_token(request: Request, expected_token: str) -> bool:
     if expected_token and _check_report_token(request, expected_token):
         return True
     admin = await Session.get_async(request, cookie_name="admin_session")
-    if isinstance(admin, dict) and admin.get("admin_id"):
+    if isinstance(admin, dict) and (admin.get("id") or admin.get("admin_id")):
         return True
     admin_alt = await Session.get_async(request, cookie_name="admin")
-    return isinstance(admin_alt, dict) and bool(admin_alt.get("admin_id") or admin_alt.get("is_admin"))
+    return isinstance(admin_alt, dict) and bool(admin_alt.get("id") or admin_alt.get("admin_id") or admin_alt.get("is_admin"))
 
 
 def _store_report_sync(
@@ -416,7 +417,7 @@ def create_reports_router(config: Any = True) -> Router:
         return resolve_reports_db_path(db_path_cfg)
 
     async def _ingest(request: Request, kind: str, model_cls: type[_BaseReportPayload]) -> JSONResponse:
-        client_ip = getattr(getattr(request, "client", None), "host", None) or "unknown"
+        client_ip = get_client_ip(request)
         rl_key = f"rl:desktop_report:{kind}:{client_ip}"
         count = await Cache.incr_async(rl_key, ttl=rl_win)
         if count > rl_max:
@@ -578,7 +579,13 @@ def create_reports_router(config: Any = True) -> Router:
 # ─── Desktop Client Helpers ───────────────────────────────────────────────────
 
 def get_preferences_path() -> str:
-    return get_data_path("desktop_preferences.json")
+    if getattr(sys, "frozen", False):
+        return get_data_path("desktop_preferences.json")
+    preferred = get_data_path(".lila", "desktop_preferences.json")
+    legacy = get_data_path("desktop_preferences.json")
+    if not os.path.isfile(preferred) and os.path.isfile(legacy):
+        return legacy
+    return preferred
 
 
 def load_preferences() -> Dict[str, Any]:

@@ -29,7 +29,7 @@ def _redact_query(query: str) -> str:
         return query
 
 
-DEFAULT_LOG_DIR = os.path.join(get_data_path(), "app", "logs")
+DEFAULT_LOG_DIR: Optional[str] = None
 
 _lock = threading.RLock()
 _handles: Dict[Tuple[str, str], TextIO] = {}
@@ -38,7 +38,7 @@ _created_dirs: set = set()
 
 
 def _get_log_dir() -> str:
-    configured = os.environ.get("LILA_LOG_DIR") or DEFAULT_LOG_DIR
+    configured = os.environ.get("LILA_LOG_DIR") or DEFAULT_LOG_DIR or os.path.join(get_data_path(), "app", "logs")
     if not os.path.isabs(configured):
         configured = os.path.join(os.getcwd(), configured)
     if configured not in _created_dirs:
@@ -99,8 +99,9 @@ class Logger:
 
     @classmethod
     def error(cls, message: str, exception: Optional[Exception] = None) -> None:
-        if exception:
-            message = f"{message}\n{traceback.format_exc()}"
+        if exception is not None:
+            tb = "".join(traceback.format_exception(type(exception), exception, exception.__traceback__)).strip()
+            message = f"{message}\n{tb}" if tb else f"{message}\n{exception!r}"
         cls._write("error", message)
 
     @classmethod
@@ -146,8 +147,9 @@ class Logger:
     async def request(cls, request) -> str:
         """Returns a safe one-line representation of a Starlette request (v1 helper)."""
         try:
-            client = getattr(request, "client", None)
-            client_ip = getattr(client, "host", "unknown") if client else "unknown"
+            from lila.core.security import get_client_ip
+
+            client_ip = get_client_ip(request)
             return cls.format_request(
                 client_ip=client_ip,
                 method=getattr(request, "method", "GET"),
@@ -161,40 +163,46 @@ class Logger:
 
 def delete_old_logs(days: int = 30) -> int:
     """Deletes date folders older than ``days``. ``days=0`` clears everything."""
-    base = _get_log_dir()
-    if not os.path.exists(base):
-        return 0
-    if days <= 0:
-        _close_handles()
-    now = datetime.datetime.now()
-    cutoff = datetime.timedelta(days=days)
-    deleted_count = 0
+    with _lock:
+        base = _get_log_dir()
+        if not os.path.exists(base):
+            return 0
+        if days <= 0:
+            _close_handles()
+        now = datetime.datetime.now()
+        today_str = now.strftime("%Y-%m-%d")
+        cutoff = datetime.timedelta(days=days)
+        deleted_count = 0
 
-    for name in os.listdir(base):
-        target = os.path.join(base, name)
-        if not os.path.isdir(target):
-            continue
-        try:
-            folder_date = datetime.datetime.strptime(name, "%Y-%m-%d")
-        except ValueError:
-            continue
-        age = now - folder_date
-        if days > 0 and age <= cutoff:
-            continue
-        for file_name in os.listdir(target):
+        for name in os.listdir(base):
+            target = os.path.join(base, name)
+            if not os.path.isdir(target):
+                continue
             try:
-                os.remove(os.path.join(target, file_name))
+                folder_date = datetime.datetime.strptime(name, "%Y-%m-%d")
+            except ValueError:
+                continue
+            age = now - folder_date
+            if days > 0 and age <= cutoff:
+                continue
+            if name == today_str:
+                _close_handles()
+            for file_name in os.listdir(target):
+                try:
+                    os.remove(os.path.join(target, file_name))
+                except Exception:
+                    pass
+            try:
+                os.rmdir(target)
+                _created_dirs.discard(target)
+                deleted_count += 1
             except Exception:
                 pass
-        try:
-            os.rmdir(target)
-            deleted_count += 1
-        except Exception:
-            pass
 
-    if days <= 0:
-        _close_handles()
-    return deleted_count
+        if days <= 0:
+            _close_handles()
+            _created_dirs.clear()
+        return deleted_count
 
 
 def clear_logs() -> int:

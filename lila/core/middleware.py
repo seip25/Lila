@@ -26,6 +26,7 @@ from lila.core.request import Request
 from lila.core.session import Session
 from lila.core.csrf import CSRF
 from lila.core.responses import JSONResponse, RedirectResponse, HTMLResponse
+from lila.core.security import get_client_ip
 
 
 BLOCKED_PATTERNS = re.compile(
@@ -205,14 +206,44 @@ class PureASGICSRFMiddleware:
             await self.app(scope, receive, send)
             return
 
-        request = Request(scope, receive)
+        # Buffer body chunks if CSRF verification reads the body (form/JSON _csrf)
+        # so downstream route handlers can still read the full request body.
+        buffered: list = []
+        body_read = False
+
+        async def _buffering_receive():
+            nonlocal body_read
+            body_read = True
+            message = await receive()
+            if message.get("type") == "http.request":
+                buffered.append(message)
+            return message
+
+        request = Request(scope, _buffering_receive)
         if not await CSRF.verify_async(request):
             response = JSONResponse(
                 {"success": False, "message": "Invalid or missing CSRF token"}, status_code=403
             )
             await response(scope, receive, send)
             return
-        await self.app(scope, receive, send)
+
+        if not body_read:
+            await self.app(scope, receive, send)
+            return
+
+        replay_idx = 0
+
+        async def _replay_receive():
+            nonlocal replay_idx
+            if replay_idx < len(buffered):
+                msg = buffered[replay_idx]
+                replay_idx += 1
+                return msg
+            if buffered and not buffered[-1].get("more_body", False):
+                return {"type": "http.request", "body": b"", "more_body": False}
+            return await receive()
+
+        await self.app(scope, _replay_receive, send)
 
 
 class PureASGISecurityHeadersMiddleware:
@@ -337,11 +368,13 @@ class PureASGIETagMiddleware:
                         has_etag = True
                     elif lname == b"content-encoding":
                         encoded = True
+                csp_active = bool(scope.get("state", {}).get("csp"))
                 if (
                     message["status"] != 200
                     or has_etag
                     or encoded
                     or not ctype.startswith(self._TYPES)
+                    or (csp_active and ctype.startswith(b"text/html"))
                 ):
                     passthrough = True
                     await send(message)
@@ -405,7 +438,7 @@ class PureASGIStaticCacheMiddleware:
 
 
 class PureASGIRateLimitMiddleware:
-    """Pure ASGI rate limiter using Cache atomic increment."""
+    """Pure ASGI rate limiter using Cache atomic increment and standard rate-limit headers."""
     __slots__ = ("app", "max_requests", "window_seconds")
 
     def __init__(self, app: ASGIApp, max_requests: int = 300, window_seconds: int = 60):
@@ -424,21 +457,44 @@ class PureASGIRateLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        client = scope.get("client")
-        client_ip = client[0] if client else "unknown"
+        client_ip = get_client_ip(scope)
         key = f"rl:global:{client_ip}"
         count = await Cache.incr_async(key, ttl=self.window_seconds)
+        remaining = max(0, self.max_requests - count)
+        reset_at = str(int(time.time()) + self.window_seconds)
 
         if count > self.max_requests:
             resp = JSONResponse(
                 {"success": False, "error": "rate_limit_exceeded", "message": "Too many requests. Please slow down."},
                 status_code=429,
-                headers={"Retry-After": str(self.window_seconds)},
+                headers={
+                    "Retry-After": str(self.window_seconds),
+                    "X-RateLimit-Limit": str(self.max_requests),
+                    "X-RateLimit-Remaining": "0",
+                    "X-RateLimit-Reset": reset_at,
+                },
             )
             await resp(scope, receive, send)
             return
 
-        await self.app(scope, receive, send)
+        limit_b = str(self.max_requests).encode()
+        rem_b = str(remaining).encode()
+        reset_b = reset_at.encode()
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                existing = {name.lower() for name, _ in headers}
+                if b"x-ratelimit-limit" not in existing:
+                    headers.append((b"x-ratelimit-limit", limit_b))
+                if b"x-ratelimit-remaining" not in existing:
+                    headers.append((b"x-ratelimit-remaining", rem_b))
+                if b"x-ratelimit-reset" not in existing:
+                    headers.append((b"x-ratelimit-reset", reset_b))
+                message["headers"] = headers
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
 
 
 class PureASGILoggingMiddleware:
@@ -466,8 +522,7 @@ class PureASGILoggingMiddleware:
             await self.app(scope, receive, send_wrapper)
         finally:
             elapsed_ms = (time.perf_counter() - start_time) * 1000.0
-            client = scope.get("client")
-            client_ip = client[0] if client else "unknown"
+            client_ip = get_client_ip(scope)
             method = scope.get("method", "GET")
             query = _redact_query(scope.get("query_string", b"").decode("utf-8", errors="ignore"))
 
@@ -590,25 +645,46 @@ def admin_required(fn_or_redirect: Union[Callable, str] = "/admin/login", redire
     return decorator
 
 
-def rate_limit(max_requests: int = 60, window_seconds: int = 60):
-    """Decorator to rate-limit a specific route handler."""
+def rate_limit(max_requests: int = 60, window_seconds: int = 60, key: str = "ip"):
+    """Decorator to rate-limit a specific route handler (by ``ip``, ``user``, or ``api_key``)."""
     def decorator(fn: Callable):
         @wraps(fn)
         async def wrapper(*args, **kwargs):
             req = _find_request(args, kwargs)
-            client_ip = getattr(req.client, "host", "unknown") if req else "unknown"
-            key = f"rl:route:{fn.__module__}.{fn.__qualname__}:{client_ip}"
-            count = await Cache.incr_async(key, ttl=window_seconds)
+            ident = get_client_ip(req) if req else "unknown"
+            if req is not None:
+                if key == "user":
+                    user = getattr(req.state, "user", None)
+                    if isinstance(user, dict) and user.get("id") is not None:
+                        ident = f"user:{user['id']}"
+                elif key == "api_key":
+                    api_key_obj = getattr(req.state, "api_key", None)
+                    if isinstance(api_key_obj, dict) and api_key_obj.get("id") is not None:
+                        ident = f"apikey:{api_key_obj['id']}"
+            cache_key = f"rl:route:{fn.__module__}.{fn.__qualname__}:{ident}"
+            count = await Cache.incr_async(cache_key, ttl=window_seconds)
+            remaining = max(0, max_requests - count)
+            reset_at = str(int(time.time()) + window_seconds)
 
             if count > max_requests:
                 return JSONResponse(
                     {"success": False, "error": "rate_limit_exceeded", "message": "Rate limit exceeded."},
                     status_code=429,
-                    headers={"Retry-After": str(window_seconds)},
+                    headers={
+                        "Retry-After": str(window_seconds),
+                        "X-RateLimit-Limit": str(max_requests),
+                        "X-RateLimit-Remaining": "0",
+                        "X-RateLimit-Reset": reset_at,
+                    },
                 )
 
             result = fn(*args, **kwargs)
-            return await result if asyncio.iscoroutine(result) else result
+            resp = await result if asyncio.iscoroutine(result) else result
+            if hasattr(resp, "headers"):
+                resp.headers.setdefault("X-RateLimit-Limit", str(max_requests))
+                resp.headers.setdefault("X-RateLimit-Remaining", str(remaining))
+                resp.headers.setdefault("X-RateLimit-Reset", reset_at)
+            return resp
 
         return wrapper
     return decorator
