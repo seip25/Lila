@@ -312,7 +312,9 @@ def deploy(
     """
     if ctx.invoked_subcommand is not None:
         return
-    from lila.core.config import ConfigLoader, ENV_CONFIG, get_secret_key, _is_placeholder_secret
+    from lila.core.config import (
+        ConfigLoader, ENV_CONFIG, get_secret_key, _is_placeholder_secret, unshared_cache_driver,
+    )
 
     ConfigLoader.load()
 
@@ -337,9 +339,11 @@ def deploy(
             "set TASKS_IN_PROCESS=false in .env so web workers leave the queue to it.",
             fg=typer.colors.CYAN,
         )
-    if workers and workers > 1 and cache_driver != "redis":
+    unshared = unshared_cache_driver(workers or 1, cache_driver)
+    if unshared:
         typer.secho(
-            "⚠️  Multiple workers with the memory cache: sessions/rate limits are per process.",
+            f"⚠️  Multiple workers with CACHE_DRIVER={unshared}: rate limits and server-side sessions are not "
+            "reliably shared. Use CACHE_DRIVER=sqlite (no extra service) or CACHE_DRIVER=redis.",
             fg=typer.colors.YELLOW,
         )
 

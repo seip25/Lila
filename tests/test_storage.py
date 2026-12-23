@@ -17,6 +17,9 @@ from lila.core.storage import LocalStorage, S3Storage, clean_key, set_storage
 from lila.testing import override_env
 
 
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"data"  # uploads validate the magic bytes
+
+
 class FakeS3:
     def __init__(self):
         self.objects = {}
@@ -69,11 +72,11 @@ class StorageTests(unittest.TestCase):
         set_storage(S3Storage(bucket="media", client=fake, prefix="uploads/", public_url=""), "s3")
         with override_env(STORAGE_DRIVER="s3"):
             client = TestClient(App(routes=[router], rate_limit=None, debug=False))
-            res = client.post("/up", files={"file": ("photo.png", io.BytesIO(b"PNGDATA"), "image/png")}).json()
+            res = client.post("/up", files={"file": ("photo.png", io.BytesIO(PNG_BYTES), "image/png")}).json()
         self.assertTrue(res["success"])
         self.assertTrue(res["key"].startswith("avatars/etc/photo_"))
         stored_key = f"uploads/{res['key']}"
-        self.assertEqual(fake.objects[("media", stored_key)], (b"PNGDATA", "image/png"))
+        self.assertEqual(fake.objects[("media", stored_key)], (PNG_BYTES, "image/png"))
         self.assertIn("X-Amz-Expires=3600", res["url"])
         self.assertEqual(os.listdir(os.path.join("public", "uploads")), [])  # nothing left on disk
 

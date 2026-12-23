@@ -58,7 +58,7 @@ _MESSAGES: Dict[str, Dict[str, str]] = {
         "service_from_env": "Use the service name from .env ({name})?",
         "user": "Linux user that runs the app",
         "workers": "Number of workers",
-        "workers_warn": "More than 1 worker with CACHE_DRIVER={driver}: sessions and rate limits are per process. Redis is recommended.",
+        "workers_warn": "More than 1 worker with CACHE_DRIVER={driver}: sessions and rate limits are not reliably shared. Use CACHE_DRIVER=sqlite (no extra service) or redis.",
         "worker_unit": "Install the background worker (lila worker) service?",
         "nginx": "Install the Nginx site?",
         "nginx_missing": "Nginx is not installed. Install it now with apt-get?",
@@ -100,7 +100,7 @@ _MESSAGES: Dict[str, Dict[str, str]] = {
         "service_from_env": "¿Usar el nombre de servicio de .env ({name})?",
         "user": "Usuario Linux que ejecuta la app",
         "workers": "Cantidad de workers",
-        "workers_warn": "Más de 1 worker con CACHE_DRIVER={driver}: sesiones y rate limits son por proceso. Se recomienda Redis.",
+        "workers_warn": "Más de 1 worker con CACHE_DRIVER={driver}: sesiones y rate limits no se comparten de forma fiable. Usá CACHE_DRIVER=sqlite (sin servicios extra) o redis.",
         "worker_unit": "¿Instalar el servicio del worker en segundo plano (lila worker)?",
         "nginx": "¿Instalar el sitio de Nginx?",
         "nginx_missing": "Nginx no está instalado. ¿Instalarlo ahora con apt-get?",
@@ -349,6 +349,7 @@ def run_setup(
 ) -> Dict[str, object]:
     """Runs the interactive setup. Returns the collected answers (for tests)."""
     from lila.cli.deploy import generate_deploy_files
+    from lila.core.config import unshared_cache_driver
 
     project_dir = os.path.abspath(project_dir)
     env_path = os.path.join(project_dir, ".env")
@@ -417,7 +418,7 @@ def run_setup(
     run_user = p.ask("user", _default_user(), validator=lambda v: bool(re.fullmatch(r"[a-z_][a-z0-9_-]*\$?", v)))
     cache_driver = str(env.get("CACHE_DRIVER", "memory")).lower()
     workers = int(p.ask("workers", "2" if cache_driver == "redis" else "1", validator=lambda v: v.isdigit() and int(v) >= 1))
-    if workers > 1 and cache_driver != "redis":
+    if unshared_cache_driver(workers, cache_driver):
         typer.secho(f"  ⚠️  {p.t('workers_warn', driver=cache_driver)}", fg=typer.colors.YELLOW)
     with_worker = p.confirm("worker_unit", False)
 

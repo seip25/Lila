@@ -66,7 +66,7 @@ export default function AdminPanel(props: PanelProps) {
               size="sm"
               variant="outline"
               onClick={async () => {
-                await http.post(`${prefix}/logout`, {});
+                await http(`${prefix}/logout`, { method: "POST", body: {} });
                 window.location.href = `${prefix}/login`;
               }}
             >
@@ -108,7 +108,7 @@ function Dashboard({ prefix, metrics = {}, logs = [], two_factor }: PanelProps) 
 
   const startSetup = async () => {
     try {
-      const res = await http.post(`${prefix}/2fa/setup`, {});
+      const res = await http(`${prefix}/2fa/setup`, { method: "POST", body: {} });
       if (res?.success) {
         setCodes(null);
         setSetupData({ qr_svg: res.qr_svg, secret: res.secret });

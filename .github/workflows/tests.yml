@@ -33,7 +33,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install .
+          python -m pip install ".[dev]"  # starlette.testclient needs httpx
       - name: Compile
         run: python -m compileall -q lila
       - name: CLI imports

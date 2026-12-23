@@ -148,6 +148,16 @@ _CHOICES = {
 }
 
 
+# Drivers whose counters and server-side sessions are shared by every worker.
+SHARED_CACHE_DRIVERS = ("sqlite", "redis")
+
+
+def unshared_cache_driver(workers: int, driver: Any = None) -> Optional[str]:
+    """Cache driver name when ``workers`` processes would not share it, else ``None``."""
+    name = str(driver or "memory").strip().lower()
+    return name if workers > 1 and name not in SHARED_CACHE_DRIVERS else None
+
+
 def validate_settings(environ: Optional[dict] = None) -> tuple:
     """Returns ``(errors, warnings)`` with readable messages for the .env values.
 

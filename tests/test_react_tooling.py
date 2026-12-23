@@ -25,6 +25,20 @@ from lila.testing import override_env
 
 
 class AuthReactTests(unittest.TestCase):
+    def test_pages_only_call_http_as_a_function(self):
+        # Regression: http.post() does not exist in the @lila client.
+        import re
+
+        import lila.cli
+
+        root, calls = os.path.dirname(lila.cli.__file__), []
+        for folder, _, names in os.walk(root):
+            for name in names:
+                if name.endswith((".tsx", ".jsx")):
+                    with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                        calls += [f"{name}: {m}" for m in re.findall(r"\bhttp\.\w+\(", fh.read())]
+        self.assertEqual(calls, [])
+
     def test_every_page_handler_becomes_react(self):
         folder = {"dashboard.py": "routes", "profile.py": "routes"}
         for filename in REACT_PAGE_REPLACEMENTS:

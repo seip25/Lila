@@ -546,21 +546,21 @@ class TwoFactor:
         if subject:
             replay_key = f"totp:used:{subject}:{matched_step}"
             ttl = interval * (window + 2)
-            # Check local lock first, then shared Cache (SQLite / Redis / memory)
+            # Claim the code in one step, first in this process and then in the
+            # shared Cache. A separate get + set lets parallel requests on other
+            # workers read "unused" and all accept the same code.
             with _REPLAY_LOCK:
                 _replay_cleanup(now)
                 if _REPLAY_USED.get(replay_key, 0.0) > now:
                     return False
+                _REPLAY_USED[replay_key] = now + ttl
             try:
                 from lila.core.cache import Cache
-                already = await Cache.get_async(replay_key)
-                if already is not None:
+
+                if await Cache.incr_async(replay_key, ttl=ttl) > 1:
                     return False
-                await Cache.set_async(replay_key, 1, ttl=ttl)
             except Exception:
                 pass
-            with _REPLAY_LOCK:
-                _REPLAY_USED[replay_key] = now + ttl
         return True
 
     @staticmethod

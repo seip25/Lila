@@ -29,7 +29,7 @@ def _redact_query(query: str) -> str:
         return query
 
 
-DEFAULT_LOG_DIR: Optional[str] = None
+DEFAULT_LOG_DIR = os.path.join(get_data_path(), "app", "logs")
 
 _lock = threading.RLock()
 _handles: Dict[Tuple[str, str], TextIO] = {}
@@ -38,7 +38,7 @@ _created_dirs: set = set()
 
 
 def _get_log_dir() -> str:
-    configured = os.environ.get("LILA_LOG_DIR") or DEFAULT_LOG_DIR or os.path.join(get_data_path(), "app", "logs")
+    configured = os.environ.get("LILA_LOG_DIR") or DEFAULT_LOG_DIR
     if not os.path.isabs(configured):
         configured = os.path.join(os.getcwd(), configured)
     if configured not in _created_dirs:

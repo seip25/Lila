@@ -1,3 +1,5 @@
+import contextlib
+import io
 import os
 import sys
 import tempfile
@@ -98,6 +100,25 @@ class SetupWizardTests(unittest.TestCase):
             # dry-run never touches .env
             self.assertIn("DEBUG=True", open(os.path.join(project, ".env")).read())
             self.assertTrue(os.path.isfile(os.path.join(project, "deploy", "my-shop.service")))
+
+    def test_workers_warning_only_without_a_shared_cache(self):
+        for driver, warns in (("memory", True), ("sqlite", False), ("redis", False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                project, etc = self._project(tmp)
+                update_env_file(
+                    os.path.join(project, ".env"),
+                    {"APP_URL": "https://example.com", "CACHE_DRIVER": driver},
+                    backup=False,
+                )
+                out = io.StringIO()
+                with mock.patch("lila.cli.deploy_setup.Prompter.ask",
+                                lambda _self, key, default="", **_: "2" if key == "workers" else default), \
+                        mock.patch("lila.cli.deploy_setup.shutil.which", return_value="/usr/bin/x"), \
+                        contextlib.redirect_stdout(out):
+                    result = run_setup(project, assume_yes=True, dry_run=True, etc_root=etc,
+                                       is_root=True, skip_platform_check=True)
+                self.assertEqual(result["workers"], 2)
+                self.assertEqual(f"CACHE_DRIVER={driver}" in out.getvalue(), warns, driver)
 
     def test_yes_mode_requires_real_domain(self):
         import typer

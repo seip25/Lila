@@ -5,6 +5,15 @@ All notable changes to Lila Framework. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Admin 2.0 dashboard (`/admin`)**: answers again without `LILA_LOG_DIR`. `DEFAULT_LOG_DIR` was `None`, so reading the logs raised a `TypeError` (500).
+- **2FA replay protection (`TwoFactor.verify_code_async`)**: a TOTP code is claimed with one atomic `Cache.incr_async`. Parallel requests on different workers could reuse the same code with `CACHE_DRIVER=redis` or `sqlite`.
+- **Worker warnings (`lila run -w N`, `lila deploy`, `lila deploy setup`)**: no warning with `CACHE_DRIVER=sqlite`, which is shared between workers. With `memory` or `file` they suggest `sqlite` or `redis`.
+- **React 2FA setup (`lila auth --react`, `lila admin --react`) and React admin logout**: they called `http.post()`, which the `@lila` client does not have, so the buttons failed and `tsc` reported an error.
+- **CI**: the test job installs the `dev` extra; `starlette.testclient` needs `httpx`.
+- **Tests**: the S3 upload test sends a valid PNG header, and the React admin tests close the default database they open (it broke the `/health` tests).
+
 ## [2.2.9] — 2026-11-28
 
 ### Fixed
