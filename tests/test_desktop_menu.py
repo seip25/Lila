@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import tempfile
 import types
@@ -286,16 +287,19 @@ class DesktopMenuTests(unittest.TestCase):
         wide_env = {"COLUMNS": "200", "NO_COLOR": "1"}
         res_dev = runner.invoke(desktop_cli, ["dev", "--help"], env=wide_env)
         self.assertEqual(res_dev.exit_code, 0)
-        self.assertIn("--menu", res_dev.output)
-        self.assertIn("--no-menu", res_dev.output)
-        self.assertIn("--help-file", res_dev.output)
-        self.assertIn("--preferences-url", res_dev.output)
-        self.assertIn("--about", res_dev.output)
+        # Typer keeps bold codes on GitHub Actions ("-" + "-menu"), even with NO_COLOR.
+        dev_help = re.sub(r"\x1b\[[0-9;]*m", "", res_dev.output)
+        self.assertIn("--menu", dev_help)
+        self.assertIn("--no-menu", dev_help)
+        self.assertIn("--help-file", dev_help)
+        self.assertIn("--preferences-url", dev_help)
+        self.assertIn("--about", dev_help)
 
         res_build = runner.invoke(desktop_cli, ["build", "--help"], env=wide_env)
         self.assertEqual(res_build.exit_code, 0)
-        self.assertIn("--help-editable", res_build.output)
-        self.assertIn("--no-help-editable", res_build.output)
+        build_help = re.sub(r"\x1b\[[0-9;]*m", "", res_build.output)
+        self.assertIn("--help-editable", build_help)
+        self.assertIn("--no-help-editable", build_help)
 
         ConfigLoader.reload()
 
