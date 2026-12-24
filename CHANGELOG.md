@@ -14,7 +14,7 @@ All notable changes to Lila Framework. The format follows
 
 ### Changed
 
-- **`CACHE_DRIVER=sqlite`**: async reads and writes that arrive together travel in one batch and one transaction. In a benchmark with 2 workers, requests with a rate limit went from about 4,000 to 13,000 per second and their p99 from 740 to 8 ms.
+- **`CACHE_DRIVER=sqlite`**: async reads and writes that arrive together travel in one batch and one transaction. In a benchmark with 2 workers, requests with a rate limit went from about 4,000 to 12,000-13,000 per second and their p99 from 740 ms to 8-32 ms.
 
 ### Fixed
 
