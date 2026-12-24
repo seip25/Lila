@@ -88,13 +88,14 @@ def run(
     if log_level:
         os.environ["LILA_LOG_LEVEL"] = resolved_log_level
         ConfigLoader._data["LILA_LOG_LEVEL"] = resolved_log_level
-    unshared = unshared_cache_driver(workers, ENV_CONFIG.get("CACHE_DRIVER", "memory"))
+    unshared = unshared_cache_driver(workers, ENV_CONFIG.get("CACHE_DRIVER", "auto"))
     if unshared:
         typer.secho(
             f"⚠️ Multiple workers with CACHE_DRIVER={unshared}: rate limits and server-side sessions are not "
-            "reliably shared. Use CACHE_DRIVER=sqlite (no extra service) or CACHE_DRIVER=redis.",
+            "reliably shared. Use CACHE_DRIVER=auto (no extra service) or CACHE_DRIVER=redis.",
             fg=typer.colors.YELLOW,
         )
+    os.environ["LILA_WORKERS"] = str(workers)  # tells each worker whether CACHE_DRIVER=auto must share
     server = (server or str(ENV_CONFIG.get("LILA_SERVER", "uvicorn") or "uvicorn")).lower()
     if server == "granian":
         try:

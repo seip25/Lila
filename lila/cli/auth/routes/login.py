@@ -185,12 +185,7 @@ async def verify_login_2fa(request: Request):
         user.totp_secret, code, subject=f"user:{user.id}"
     )
     if not valid:
-        ok_backup, updated_json = TwoFactor.verify_backup_code(
-            code, getattr(user, "totp_backup_codes", None)
-        )
-        if ok_backup:
-            await User.update_async(user.id, totp_backup_codes=updated_json)
-            valid = True
+        valid = await TwoFactor.use_backup_code_async(user, code)
 
     if not valid:
         return JSONResponse(

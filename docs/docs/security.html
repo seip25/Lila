@@ -283,7 +283,13 @@ uri = TwoFactor.get_otpauth_url(secret, "ada@example.com", issuer="MyApp")
 qr_svg = TwoFactor.generate_qr_svg(uri)                  # offline inline &lt;svg&gt;
 ok = await TwoFactor.verify_code_async(secret, code, subject="user:7")  # replay-safe
 plain_codes = TwoFactor.generate_backup_codes(8)
-stored_hashes = TwoFactor.hash_backup_codes(plain_codes)</code></pre>
+stored_hashes = TwoFactor.hash_backup_codes(plain_codes)
+
+# Sign in with one of them: it is checked and spent in a single atomic step,
+# so two requests at once cannot both use it. ``user`` is a model instance
+# with a ``totp_backup_codes`` column.
+if await TwoFactor.use_backup_code_async(user, code):
+    ...</code></pre>
     </article>
   </main>
 

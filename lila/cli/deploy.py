@@ -61,7 +61,7 @@ def generate_deploy_files(
 
     # 4. Resolve workers
     if workers is None:
-        cache_driver = str(ENV_CONFIG.get("CACHE_DRIVER", "memory")).lower()
+        cache_driver = str(ENV_CONFIG.get("CACHE_DRIVER", "auto")).lower()
         workers = 2 if cache_driver == "redis" else 1
 
     # 5. Resolve service name (.env SERVICE_NAME, then folder name)
@@ -332,7 +332,7 @@ def deploy(
             typer.secho(w, fg=typer.colors.YELLOW)
         typer.echo("")
 
-    cache_driver = str(ENV_CONFIG.get("CACHE_DRIVER", "memory")).lower()
+    cache_driver = str(ENV_CONFIG.get("CACHE_DRIVER", "auto")).lower()
     if with_worker and cache_driver != "redis":
         typer.secho(
             "ℹ️  The worker unit will consume the SQLite task queue (app/data/lila_tasks.db); "
@@ -343,7 +343,7 @@ def deploy(
     if unshared:
         typer.secho(
             f"⚠️  Multiple workers with CACHE_DRIVER={unshared}: rate limits and server-side sessions are not "
-            "reliably shared. Use CACHE_DRIVER=sqlite (no extra service) or CACHE_DRIVER=redis.",
+            "reliably shared. Use CACHE_DRIVER=auto (no extra service) or CACHE_DRIVER=redis.",
             fg=typer.colors.YELLOW,
         )
 

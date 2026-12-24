@@ -658,9 +658,23 @@ class BaseModel(Base):
     async def update_async(
         cls, id_val: Any, values: Optional[dict] = None, **kwargs
     ) -> bool:
-        conn = cls.get_connection()
         payload = dict(values or {})
         payload.update(kwargs)
+        return await cls._update_row_async(id_val, payload)
+
+    @classmethod
+    async def update_if_async(cls, id_val: Any, expected: dict, values: dict) -> bool:
+        """Updates the row only while its columns still hold ``expected``.
+
+        One atomic statement, for read-modify-write on data that several
+        requests may change at once (single-use codes, stock, balances). On
+        False, read the row again and decide.
+        """
+        return await cls._update_row_async(id_val, dict(values), expected)
+
+    @classmethod
+    async def _update_row_async(cls, id_val: Any, payload: dict, expected: Optional[dict] = None) -> bool:
+        conn = cls.get_connection()
         if not payload:
             return False
 
@@ -669,6 +683,10 @@ class BaseModel(Base):
 
         async with cls._write(conn) as session:
             stmt = cls._update_stmt(id_val, payload)
+            for name, value in (expected or {}).items():
+                if cls._column(name) is None:
+                    raise ValueError(f"Unknown column: {name}")
+                stmt = stmt.where(cls._column(name) == value)
             result = await session.execute(stmt)
             updated = result.rowcount > 0
 

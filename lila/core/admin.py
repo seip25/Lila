@@ -657,13 +657,8 @@ def admin_routes(
         )
         used_backup = False
         if not valid_totp:
-            ok_backup, updated_json = TwoFactor.verify_backup_code(
-                code, getattr(admin_record, "totp_backup_codes", None)
-            )
-            if ok_backup:
-                used_backup = True
-                await Admin.update_async(admin_id, totp_backup_codes=updated_json)
-            else:
+            used_backup = await TwoFactor.use_backup_code_async(admin_record, code)
+            if not used_backup:
                 return JSONResponse(
                     {"success": False, "message": "Invalid authenticator or recovery code."},
                     status_code=401,

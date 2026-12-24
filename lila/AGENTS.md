@@ -24,7 +24,8 @@ Lila/
 │   ├── core/                # Framework core
 │   │   ├── app.py           # App, static mounts, OpenAPI, debug dashboard
 │   │   ├── routing.py       # Router, typed params, cache, CSRF, SEO
-│   │   ├── cache.py         # memory / sqlite (WAL+mmap) / redis / file drivers, counters
+│   │   ├── cache.py         # auto / memory / mmap / sqlite / redis / file drivers, counters
+│   │   ├── shared_cache.py  # shared memory between workers behind CACHE_DRIVER=mmap (stdlib)
 │   │   ├── depends.py       # Lightweight FastAPI-style Depends() dependency injection
 │   │   ├── signed_url.py    # HMAC-SHA256 expiring signed URLs (SignedURL)
 │   │   ├── webhooks.py      # HMAC-SHA256 webhook sign & verify (Lila/Stripe/GitHub)
@@ -201,6 +202,8 @@ class Product(BaseModel):
   pages, has_prev, has_next, prev_page, next_page}` (`{{ pagination(page) }}`),
   and keyset `cursor_paginate_async(cursor, limit, order_by, desc)` → `{items,
   next_cursor, has_more}`.
+- `update_if_async(id, expected, values)`: atomic compare-and-set (updates only
+  while the row still holds `expected`) for single-use codes, stock, balances.
 - **Model lifecycle hooks**: Override `before_insert`, `after_insert`,
   `before_update`, `after_update`, `before_delete`, `after_delete` (sync or
   async) on any `BaseModel` subclass.
@@ -249,12 +252,20 @@ class Product(BaseModel):
 
 ## 5. Cache
 
-- `CACHE_DRIVER=memory|sqlite|redis|file`:
-  - `memory` (default): in-process LRU, fastest for single-worker apps.
-  - `sqlite`: **zero-infrastructure shared cache across 2+ workers** backed by
-    SQLite WAL + `mmap_size` (`CACHE_SQLITE_PATH`, default
-    `app/cache/lila_cache.db`) with atomic `incr`/`decr`, TTL expiry, and
-    namespace clearing — no Redis required.
+- `CACHE_DRIVER=auto|memory|mmap|sqlite|redis|file`:
+  - `auto` (default): `memory` with one worker and in desktop apps, `mmap` with
+    more (`has_multiple_workers()`: `LILA_WORKERS` set by `lila run`/`lila dev`,
+    `WORKERS`, `WEB_CONCURRENCY`, gunicorn, or being a worker process).
+  - `memory`: in-process LRU, fastest for single-worker apps.
+  - `mmap`: memory shared by the workers of one machine (`/dev/shm` or the temp
+    folder, `CACHE_MMAP_PATH`): entries, counters, sessions and model
+    invalidation. No pickle: values JSON cannot reproduce exactly (`datetime`,
+    `Decimal`, tuples) and values over 1 MB stay in each worker, but their
+    invalidation is shared. Emptied when the last worker stops; falls back to
+    `memory` with one warning. Desktop apps never use it.
+  - `sqlite`: shared cache across workers kept on disk (`CACHE_SQLITE_PATH`,
+    default `app/cache/lila_cache.db`), with atomic `incr`. Async reads and
+    writes that arrive together are grouped in one batch/transaction.
   - `redis`: used **only if reachable**, otherwise Lila logs once and falls back
     to memory. Best for multi-server horizontal scaling & pub/sub.
   - `file`: persistent JSON fallback (`CACHE_DIR=app/cache/data`).
@@ -290,7 +301,8 @@ class Product(BaseModel):
   - Pure-Python RFC 6238 TOTP + **offline pure-Python QR Code SVG generator**
     (zero external dependencies), replay-window protection (`verify_code_async`
     with `subject=` stored in shared `Cache`), and 8 single-use hashed recovery
-    backup codes (`generate_backup_codes` / `verify_backup_code`).
+    backup codes (`generate_backup_codes`; sign in with
+    `use_backup_code_async(row, code)`, which spends the code atomically).
   - **Admin 2.0 (`/admin/`)**: **Enabled by default (`ADMIN_2FA=true`)**. On
     first login an admin enrolls Google Authenticator (QR SVG + backup codes)
     and verifies a 6-digit code; subsequent logins prompt for TOTP or a backup

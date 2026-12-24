@@ -26,6 +26,6 @@ else:
 connection = Database(config=db_config)
 connection.connect()
 
-# Cache setup (In-Memory by default, or Redis if configured in .env)
-cache_driver = ENV_CONFIG.get("CACHE_DRIVER", "memory")
+# Cache setup (auto: in-process with one worker, shared memory with more)
+cache_driver = ENV_CONFIG.get("CACHE_DRIVER", "auto")
 Cache.configure(driver=cache_driver)

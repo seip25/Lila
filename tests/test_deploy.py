@@ -85,7 +85,7 @@ class DeployTests(unittest.TestCase):
             args = ["-o", os.path.join(tmp_dir, "deploy"), "-d", "example.com"]
             for driver, workers, warns in (
                 ("memory", "2", True), ("file", "2", True), ("memory", "1", False),
-                ("sqlite", "2", False), ("redis", "2", False),
+                ("auto", "2", False), ("sqlite", "2", False), ("redis", "2", False),
             ):
                 with override_env(CACHE_DRIVER=driver, DEBUG="False"):
                     result = CliRunner().invoke(app, args + ["-w", workers])

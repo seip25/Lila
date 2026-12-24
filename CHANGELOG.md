@@ -5,11 +5,26 @@ All notable changes to Lila Framework. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`CACHE_DRIVER=mmap`**: memory shared by the workers of one machine, with the standard library only. Cache entries, rate limits, 2FA replay windows, server-side sessions and model invalidation are one for all of them. Survives killed or frozen workers, a full `/dev/shm` and a deleted file; falls back to per-process memory with one warning.
+- **`CACHE_DRIVER=auto`, the new default**: `memory` with one worker and in desktop apps (no change), `mmap` with two or more. Projects with `CACHE_DRIVER="memory"` in `.env` keep it: change it to `auto` to share the cache between workers.
+- **`BaseModel.update_if_async(id, expected, values)`**: atomic compare-and-set.
+- **`TwoFactor.use_backup_code_async(row, code)`**: verifies and spends a recovery code in one step.
+
+### Changed
+
+- **`CACHE_DRIVER=sqlite`**: async reads and writes that arrive together travel in one batch and one transaction. In a benchmark with 2 workers, requests with a rate limit went from about 4,000 to 13,000 per second and their p99 from 740 to 8 ms.
+
 ### Fixed
+
+- **2FA recovery codes (admin and `lila auth`)**: parallel requests could use the same code several times, and codes already spent could become valid again when two different ones were used at once. Projects created with an earlier `lila auth` have their own copy of the route: in `app/routes/web/auth/login.py` replace `TwoFactor.verify_backup_code(...)` and the `User.update_async(...)` that follows with `valid = await TwoFactor.use_backup_code_async(user, code)`.
+- **SQLite files opened by several workers at once** (cache, tasks and tokens, desktop reports): the first start could fail with `database is locked`, because SQLite does not wait while it switches a new file to WAL.
+- **Model cache with several workers**: a write in one worker is visible in the others at once with `auto`/`mmap`; before, they could answer with old data for up to `MODEL_CACHE_TTL` seconds.
 
 - **Admin 2.0 dashboard (`/admin`)**: answers again without `LILA_LOG_DIR`. `DEFAULT_LOG_DIR` was `None`, so reading the logs raised a `TypeError` (500).
 - **2FA replay protection (`TwoFactor.verify_code_async`)**: a TOTP code is claimed with one atomic `Cache.incr_async`. Parallel requests on different workers could reuse the same code with `CACHE_DRIVER=redis` or `sqlite`.
-- **Worker warnings (`lila run -w N`, `lila deploy`, `lila deploy setup`)**: no warning with `CACHE_DRIVER=sqlite`, which is shared between workers. With `memory` or `file` they suggest `sqlite` or `redis`.
+- **Worker warnings (`lila run -w N`, `lila deploy`, `lila deploy setup`)**: no warning with `CACHE_DRIVER=sqlite`, which is shared between workers. With `memory` or `file` they suggest `auto` or `redis`.
 - **React 2FA setup (`lila auth --react`, `lila admin --react`) and React admin logout**: they called `http.post()`, which the `@lila` client does not have, so the buttons failed and `tsc` reported an error.
 - **CI**: the test job installs the `dev` extra; `starlette.testclient` needs `httpx`.
 - **Tests**: the S3 upload test sends a valid PNG header, and the React admin tests close the default database they open (it broke the `/health` tests).

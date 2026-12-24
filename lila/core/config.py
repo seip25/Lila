@@ -32,7 +32,7 @@ FRAMEWORK_SCHEMA = [
     ("KEYWORDS_DEFAULT",     "str",  "python, lila, spa, fast"),
     ("AUTHOR_DEFAULT",       "str",  "Lila Developer"),
     # Cache
-    ("CACHE_DRIVER",         "str",  "memory"),
+    ("CACHE_DRIVER",         "str",  "auto"),
     ("CACHE_DIR",            "str",  "app/cache/data"),
     ("CACHE_SQLITE_PATH",    "str",  ""),
     ("CACHE_MAX_ITEMS",      "int",  10000),
@@ -138,7 +138,7 @@ FRAMEWORK_SCHEMA = [
 
 # Allowed values / formats checked by validate_settings() (and `lila doctor`).
 _CHOICES = {
-    "CACHE_DRIVER": ("memory", "sqlite", "redis", "file"),
+    "CACHE_DRIVER": ("auto", "memory", "mmap", "sqlite", "redis", "file"),
     "DB_TYPE": ("sqlite", "sqlite3", "mysql", "mariadb", "postgresql", "postgres", "psgr"),
     "STORAGE_DRIVER": ("local", "s3"),
     "TAILWIND_MODE": ("auto", "build", "play"),
@@ -149,12 +149,35 @@ _CHOICES = {
 
 
 # Drivers whose counters and server-side sessions are shared by every worker.
-SHARED_CACHE_DRIVERS = ("sqlite", "redis")
+# "auto" becomes "mmap" as soon as there is more than one worker.
+SHARED_CACHE_DRIVERS = ("auto", "mmap", "sqlite", "redis")
+
+
+def has_multiple_workers() -> bool:
+    """True when this process may be one of several workers of the same app.
+
+    ``lila run -w N`` and ``lila dev`` say it in ``LILA_WORKERS``. Other
+    launchers (uvicorn/granian/gunicorn commands) do not, so being a worker
+    process at all counts as "may be several".
+    """
+    told = str(os.environ.get("LILA_WORKERS", "") or "").strip()
+    if told.isdigit():
+        return int(told) > 1
+    concurrency = str(os.environ.get("WEB_CONCURRENCY", "") or "").strip()
+    if concurrency.isdigit() and int(concurrency) > 1:
+        return True
+    if str(ENV_CONFIG.get("WORKERS", "1") or "1").strip() != "1":  # "4", "max", "0" (= max)
+        return True
+    if "gunicorn" in os.environ.get("SERVER_SOFTWARE", "").lower():
+        return True
+    import multiprocessing
+
+    return multiprocessing.parent_process() is not None
 
 
 def unshared_cache_driver(workers: int, driver: Any = None) -> Optional[str]:
     """Cache driver name when ``workers`` processes would not share it, else ``None``."""
-    name = str(driver or "memory").strip().lower()
+    name = str(driver or "auto").strip().lower()
     return name if workers > 1 and name not in SHARED_CACHE_DRIVERS else None
 
 
@@ -200,11 +223,11 @@ def validate_settings(environ: Optional[dict] = None) -> tuple:
     if app_url.startswith("http://") and not debug and "localhost" not in app_url and "127.0.0.1" not in app_url:
         warnings.append("APP_URL uses http:// in production: cookies will not be marked Secure.")
     workers = str(env.get("WORKERS", "1") or "1").strip()
-    driver = str(env.get("CACHE_DRIVER", "memory") or "memory").lower()
+    driver = str(env.get("CACHE_DRIVER", "auto") or "auto").strip().lower()
     if workers not in ("1", "") and driver == "memory":
         warnings.append(
             f"WORKERS={workers} with CACHE_DRIVER=memory: cache/rate limits are per worker "
-            "(use CACHE_DRIVER=sqlite for zero-infra shared cache or CACHE_DRIVER=redis)."
+            "(use CACHE_DRIVER=auto to share them between workers, or CACHE_DRIVER=redis)."
         )
     return errors, warnings
 

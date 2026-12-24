@@ -20,7 +20,7 @@ import struct
 import threading
 import time
 import urllib.parse
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -678,6 +678,30 @@ class TwoFactor:
 
         remaining = [d for i, d in enumerate(digests) if i != matched_idx]
         return True, json.dumps(remaining)
+
+    @staticmethod
+    async def use_backup_code_async(row: Any, code: str, column: str = "totp_backup_codes") -> bool:
+        """Verifies a recovery code of ``row`` (a model instance) and spends it.
+
+        Use this to sign in instead of ``verify_backup_code`` plus an update:
+        between those two steps a parallel request could reuse the code, or
+        write back a list where codes already spent are valid again.
+        """
+        from sqlalchemy import select
+
+        model = type(row)
+        row_id = getattr(row, model._primary_key)
+        stored = getattr(row, column, None)
+        for _ in range(20):  # each retry means that another code was spent meanwhile
+            valid, remaining = TwoFactor.verify_backup_code(code, stored)
+            if not valid:
+                return False
+            if await model.update_if_async(row_id, {column: stored}, {column: remaining}):
+                return True
+            async with model.get_connection().transaction() as session:
+                query = select(getattr(model, column)).where(getattr(model, model._primary_key) == row_id)
+                stored = (await session.execute(query)).scalar()
+        return False
 
 
 TOTP = TwoFactor

@@ -44,6 +44,29 @@ jobs:
           CACHE_DRIVER: memory
         run: python -m unittest discover -s tests -v
 
+  platforms:
+    # Desktop apps run on Windows and macOS, and the memory shared by the
+    # workers (CACHE_DRIVER=mmap) uses other system calls there.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ["windows-latest", "macos-latest"]
+    env:
+      SECRET_KEY: "0123456789abcdef0123456789abcdef"
+      CACHE_DRIVER: memory
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install ".[dev]"
+      - name: Cache, workers and desktop tests
+        working-directory: tests
+        run: python -m unittest -v test_shared_cache test_sqlite_cache test_cache test_workers test_two_factor test_backup_codes test_desktop test_desktop_guard test_desktop_menu test_desktop_reports
+
   react:
     # New project -> React (TypeScript and JavaScript) -> React auth -> typecheck,
     # production build and a smoke test of the rendered pages.

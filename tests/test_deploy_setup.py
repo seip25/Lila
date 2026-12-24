@@ -102,7 +102,7 @@ class SetupWizardTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(project, "deploy", "my-shop.service")))
 
     def test_workers_warning_only_without_a_shared_cache(self):
-        for driver, warns in (("memory", True), ("sqlite", False), ("redis", False)):
+        for driver, warns in (("memory", True), ("auto", False), ("mmap", False), ("sqlite", False), ("redis", False)):
             with tempfile.TemporaryDirectory() as tmp:
                 project, etc = self._project(tmp)
                 update_env_file(

@@ -193,10 +193,11 @@
         and writes only <code class="code-inline">sid:&lt;id&gt;</code> (signed) to the cookie, with a TTL.
       </p>
       <p>
-        With the default <code class="code-inline">CACHE_DRIVER=memory</code>, server-side payloads and
-        sessions live in one process: running 2+ workers means a large session can be lost when another
-        worker handles the request. Use <code class="code-inline">CACHE_DRIVER=redis</code> for
-        multi-worker deployments.
+        With the default <code class="code-inline">CACHE_DRIVER=auto</code>, server-side payloads are shared
+        by all the workers of the machine and are lost when the server stops. Use
+        <code class="code-inline">CACHE_DRIVER=sqlite</code> or <code class="code-inline">redis</code> to keep
+        them after a restart. <code class="code-inline">memory</code> keeps them in one process: with 2+
+        workers a large session is lost when another worker handles the request.
       </p>
 
       <h2>Async API (v2)</h2>

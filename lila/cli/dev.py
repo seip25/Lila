@@ -41,6 +41,7 @@ def start(
     # DEBUG=False. This enables Jinja auto_reload + the dev SSE watcher.
     child_env["DEBUG"] = "True"
     child_env["LILA_DEV"] = "1"
+    child_env["LILA_WORKERS"] = "1"
     child_env["LILA_DEV_RELOAD"] = "1" if reload else "0"
     if reload:
         # Python files are watched by uvicorn. Jinja/HTML/static edits are

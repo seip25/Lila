@@ -58,7 +58,7 @@ _MESSAGES: Dict[str, Dict[str, str]] = {
         "service_from_env": "Use the service name from .env ({name})?",
         "user": "Linux user that runs the app",
         "workers": "Number of workers",
-        "workers_warn": "More than 1 worker with CACHE_DRIVER={driver}: sessions and rate limits are not reliably shared. Use CACHE_DRIVER=sqlite (no extra service) or redis.",
+        "workers_warn": "More than 1 worker with CACHE_DRIVER={driver}: sessions and rate limits are not reliably shared. Use CACHE_DRIVER=auto (no extra service) or redis.",
         "worker_unit": "Install the background worker (lila worker) service?",
         "nginx": "Install the Nginx site?",
         "nginx_missing": "Nginx is not installed. Install it now with apt-get?",
@@ -100,7 +100,7 @@ _MESSAGES: Dict[str, Dict[str, str]] = {
         "service_from_env": "¿Usar el nombre de servicio de .env ({name})?",
         "user": "Usuario Linux que ejecuta la app",
         "workers": "Cantidad de workers",
-        "workers_warn": "Más de 1 worker con CACHE_DRIVER={driver}: sesiones y rate limits no se comparten de forma fiable. Usá CACHE_DRIVER=sqlite (sin servicios extra) o redis.",
+        "workers_warn": "Más de 1 worker con CACHE_DRIVER={driver}: sesiones y rate limits no se comparten de forma fiable. Usá CACHE_DRIVER=auto (sin servicios extra) o redis.",
         "worker_unit": "¿Instalar el servicio del worker en segundo plano (lila worker)?",
         "nginx": "¿Instalar el sitio de Nginx?",
         "nginx_missing": "Nginx no está instalado. ¿Instalarlo ahora con apt-get?",
@@ -416,7 +416,7 @@ def run_setup(
         env_updates["SERVICE_NAME"] = service
 
     run_user = p.ask("user", _default_user(), validator=lambda v: bool(re.fullmatch(r"[a-z_][a-z0-9_-]*\$?", v)))
-    cache_driver = str(env.get("CACHE_DRIVER", "memory")).lower()
+    cache_driver = str(env.get("CACHE_DRIVER", "auto")).lower()
     workers = int(p.ask("workers", "2" if cache_driver == "redis" else "1", validator=lambda v: v.isdigit() and int(v) >= 1))
     if unshared_cache_driver(workers, cache_driver):
         typer.secho(f"  ⚠️  {p.t('workers_warn', driver=cache_driver)}", fg=typer.colors.YELLOW)

@@ -46,6 +46,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from lila.core.background import BackgroundTask
 from lila.core.cache import Cache
 from lila.core.config import ENV_CONFIG, get_data_path
+from lila.core.system_db import open_sqlite
 from lila.core.logger import Logger
 from lila.core.request import Request
 from lila.core.responses import JSONResponse
@@ -148,18 +149,10 @@ def resolve_reports_db_path(explicit: Optional[str] = None) -> str:
 
 
 def _connect_db(db_path: str) -> sqlite3.Connection:
-    folder = os.path.dirname(db_path)
-    if folder:
-        os.makedirs(folder, exist_ok=True)
-    conn = sqlite3.connect(db_path, timeout=10, isolation_level=None, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    conn.execute("PRAGMA busy_timeout=10000")
     with _db_lock:
-        if db_path not in _initialized_dbs:
-            conn.executescript(_SCHEMA)
-            _initialized_dbs.add(db_path)
+        conn = open_sqlite(db_path, "" if db_path in _initialized_dbs else _SCHEMA)
+        _initialized_dbs.add(db_path)
+    conn.row_factory = sqlite3.Row
     return conn
 
 

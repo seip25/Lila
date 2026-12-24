@@ -204,7 +204,7 @@ class ApiTests(unittest.TestCase):
         </div>
         <div class="editor-content bg-gray-900 dark:bg-black">
           <pre><code class="language-text">[Lila config] ❌ PORT=&quot;abc&quot; must be a whole number.
-[Lila config] ❌ CACHE_DRIVER=&quot;mem&quot; must be one of: memory, redis, file.
+[Lila config] ❌ CACHE_DRIVER=&quot;mem&quot; must be one of: auto, memory, mmap, sqlite, redis, file.
 [Lila config] ❌ APP_URL=&quot;example.com&quot; must start with http:// or https://.
 ⚠️ .env: DEBUG=True with APP_ENV=production: tracebacks and /debug would be exposed.</code></pre>
         </div>

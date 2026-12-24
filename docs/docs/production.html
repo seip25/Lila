@@ -535,17 +535,18 @@ server {
       <h4 class="text-md font-semibold text-slate-900 dark:text-white mt-6">1. Production ASGI Workers</h4>
       <p class="text-sm text-slate-600 dark:text-slate-300 mt-1">
         The simplest production command is <code>lila run -w 2</code>, which reads
-        <code>HOST</code>/<code>PORT</code> from <code>.env</code>. With more than one worker, the in-memory
-        cache, rate-limit counters and server-side session payloads are <b>per worker</b> — Lila prints a
-        warning and you should switch to Redis for shared state:
+        <code>HOST</code>/<code>PORT</code> from <code>.env</code>. With more than one worker, the
+        default <code>CACHE_DRIVER="auto"</code> shares the cache, rate-limit counters and server-side
+        sessions between them in memory. With <code>memory</code> or <code>file</code> they are
+        <b>per worker</b> and Lila prints a warning:
       </p>
       <div class="bg-gray-900 rounded-lg shadow-2xl font-mono text-sm overflow-hidden mb-4 mt-2">
         <div class="editor-content bg-gray-900 dark:bg-black p-4">
-          <pre><code class="language-bash"># Recommended: one process per app (SQLite + memory cache)
+          <pre><code class="language-bash"># One process per app (SQLite + memory cache)
 lila run -w 1
 
-# Multi-worker: shared cache/sessions needed
-#   .env -> CACHE_DRIVER="redis"
+# Several workers: with CACHE_DRIVER="auto" (default) they share cache,
+# sessions and rate limits in memory. SSE/WebSocket between workers: redis
 lila run -w 4
 
 # Equivalent raw Uvicorn command (run from the project root)
@@ -569,10 +570,10 @@ APP_URL=https://your-domain.com
 # (An empty/placeholder value makes Lila generate .lila_secret and warn.)
 SECRET_KEY="paste-the-output-of-lila-secret-key"
 
-# Zero-infra default cache (per process)
-CACHE_DRIVER="memory"
+# Zero-infra default cache (shared by the workers of this server)
+CACHE_DRIVER="auto"
 
-# Multi-worker / multi-node: shared state
+# Several servers, or SSE/WebSocket between workers
 # CACHE_DRIVER="redis"
 # REDIS_HOST="127.0.0.1"
 # REDIS_PORT=6379</code></pre>
