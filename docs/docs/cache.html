@@ -223,19 +223,23 @@ await Cache.clear_async()</code></pre>
 
             <h3>Cache Drivers & Configuration (v2.0+)</h3>
             <p>
-                Lila uses a pluggable cache driver architecture: <b>In-Memory LRU + TTL</b> (fastest for 1 worker), <b>SQLite WAL + mmap</b> (zero-infrastructure shared cache across 2+ workers without Redis), <b>File</b> (persistent JSON fallback), and <b>Redis</b> (horizontal scaling &amp; pub/sub):
+                Lila uses a pluggable cache driver architecture: <b>In-Memory LRU + TTL</b> (fastest for 1 worker), <b>Shared memory</b> (<code>mmap</code>, the workers of one machine share everything without any service), <b>SQLite WAL</b> (also shared, and kept on disk after a restart), <b>File</b> (persistent JSON fallback), and <b>Redis</b> (horizontal scaling &amp; pub/sub):
             </p>
             <pre><code class="language-python">from lila.core.cache import Cache
 
 # 1. Configured via .env:
-# CACHE_DRIVER="memory"  (Default, fastest for 1 worker)
-# CACHE_DRIVER="sqlite"  (Portable multi-worker shared cache: WAL + mmap, zero Redis)
+# CACHE_DRIVER="auto"    (Default: memory with 1 worker and in desktop apps, mmap with 2+)
+# CACHE_DRIVER="memory"  (Private to each worker, fastest for 1 worker)
+# CACHE_DRIVER="mmap"    (Shared memory between the workers of this machine)
+#   CACHE_MMAP_PATH=""   (Optional; default: one private file per project in /dev/shm)
+# CACHE_DRIVER="sqlite"  (Shared between workers and kept on disk: WAL)
 #   CACHE_SQLITE_PATH="app/cache/lila_cache.db"
 # CACHE_DRIVER="file"    (Persistent JSON fallback in CACHE_DIR)
 # CACHE_DRIVER="redis"   (Requires pip install "lila-framework[redis]")
 
 # 2. Or configured programmatically with options:
 Cache.configure(driver="memory", options={"max_items": 10000, "default_ttl": 300})
+Cache.configure(driver="mmap", options={"max_mb": 64, "default_ttl": 300})
 Cache.configure(driver="sqlite", options={"path": "app/data/lila_cache.db", "default_ttl": 300})
 
 # If Redis is not installed or unreachable, Lila logs one notice and keeps
@@ -244,9 +248,20 @@ Cache.configure(driver="redis", options={"host": "127.0.0.1", "port": 6379})
 
 # Force a fresh configuration (re-reads CACHE_DRIVER from .env):
 Cache.configure()</code></pre>
-            <p class="text-sm text-slate-600 dark:text-slate-400">
-                <b>Multi-worker without Redis:</b> When running <code>lila run -w 2</code> (or more) on a single VPS without Redis, set <code>CACHE_DRIVER="sqlite"</code>. All workers share cache entries, rate-limit counters, 2FA replay windows, and large sessions atomically via SQLite WAL + memory-mapped I/O.
+            <h3>Several workers without Redis</h3>
+            <p>
+                With <code>lila run -w 2</code> (or more) the default <code>CACHE_DRIVER="auto"</code> uses shared
+                memory: cache entries, rate-limit counters, 2FA replay windows, model invalidation and server-side
+                sessions are one for all the workers. It only uses the Python standard library.
             </p>
+            <ul class="list-disc ml-5 space-y-1 text-sm text-slate-600 dark:text-slate-400">
+                <li><b>Values JSON cannot reproduce exactly</b> (<code>datetime</code>, <code>Decimal</code>, tuples) and values over 1 MB stay in the memory of each worker with their original type. Deleting or invalidating them does reach every worker.</li>
+                <li><b>It is emptied when the last worker stops.</b> Use <code>sqlite</code> or <code>redis</code> to keep large sessions after a restart.</li>
+                <li><b>Memory:</b> <code>CACHE_MAX_MB</code> (64) is split into 3/4 shared, taken as it is needed, and 1/4 for the copies of each worker; the index adds about 4 MB. When it is full the oldest entries go first and live sessions last.</li>
+                <li><b>One machine only.</b> Several servers, and SSE/WebSocket messages between workers, still need <code>CACHE_DRIVER="redis"</code>.</li>
+                <li>If shared memory cannot be used (for example <code>/dev/shm</code> is full), Lila logs one warning and each worker uses its own memory.</li>
+                <li>In Docker, <code>/dev/shm</code> has 64 MB by default: Lila uses what fits. <code>--shm-size</code> changes it.</li>
+            </ul>
 
             <h3>Clearing the Cache</h3>
             <p>

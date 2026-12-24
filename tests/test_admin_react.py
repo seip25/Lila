@@ -1,3 +1,4 @@
+import asyncio
 import os
 import shutil
 import unittest
@@ -11,9 +12,10 @@ from starlette.testclient import TestClient
 from lila.core.admin import admin_routes
 from lila.core.app import App
 from lila.core.base_model import BaseModel
-from lila.core.database import Database
+from lila.core.database import Database, db as default_db
+from lila.core.logger import Logger
 from lila.core.routing import Router
-from lila.testing import login
+from lila.testing import login, override_env
 
 REACT = {"X-Lila-React": "1", "Accept": "application/json"}
 
@@ -46,6 +48,10 @@ class ReactAdminTests(unittest.TestCase):
         self.client = TestClient(App(routes=[router], debug=False, rate_limit=None), raise_server_exceptions=False)
 
     def tearDown(self):
+        # The dashboard connects the default database inside self.tmp; left open,
+        # later tests (/health) would query a file that no longer exists.
+        asyncio.run(default_db.close_async())
+        default_db.engine = None
         os.chdir(self.old_cwd)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
@@ -80,6 +86,19 @@ class ReactAdminTests(unittest.TestCase):
         self.assertEqual(props["view"], "dashboard")
         self.assertIn("process_ram_mb", props["metrics"])
         self.assertEqual(props["models"], [{"name": "Gadget", "plural": "gadgets"}])
+
+    def test_jinja_dashboard_renders_with_the_default_log_dir(self):
+        # Regression: DEFAULT_LOG_DIR was None without LILA_LOG_DIR and /admin answered 500.
+        with override_env(LILA_LOG_DIR=None):
+            marker = f"dashboard-log-{uuid.uuid4().hex}"
+            Logger.error(marker)
+            router = Router()
+            admin_routes(models=[self.Gadget], router=router, default_route="panel")
+            client = TestClient(App(routes=[router], debug=False, rate_limit=None), raise_server_exceptions=False)
+            login(client, {"id": 1, "username": "root"}, cookie="admin_session")
+            res = client.get("/panel", headers={"Accept": "text/html"})
+        self.assertEqual(res.status_code, 200)
+        self.assertIn(marker, res.text)
 
 
 if __name__ == "__main__":

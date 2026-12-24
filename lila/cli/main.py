@@ -68,7 +68,9 @@ def run(
     graceful_timeout: Optional[int] = typer.Option(None, "--graceful-timeout", help="Seconds to wait for open connections (SSE/WS) on shutdown (default: 5 or LILA_GRACEFUL_TIMEOUT)."),
 ):
     """Run the production server (no reload)."""
-    from lila.core.config import ConfigLoader, ENV_CONFIG, server_graceful_timeout, server_logging_options
+    from lila.core.config import (
+        ConfigLoader, ENV_CONFIG, server_graceful_timeout, server_logging_options, unshared_cache_driver,
+    )
 
     if not os.path.exists("main.py"):
         typer.secho("❌ main.py not found. Run this command inside your project root.", fg=typer.colors.RED)
@@ -86,12 +88,14 @@ def run(
     if log_level:
         os.environ["LILA_LOG_LEVEL"] = resolved_log_level
         ConfigLoader._data["LILA_LOG_LEVEL"] = resolved_log_level
-    if workers > 1 and str(ENV_CONFIG.get("CACHE_DRIVER", "memory")) != "redis":
+    unshared = unshared_cache_driver(workers, ENV_CONFIG.get("CACHE_DRIVER", "auto"))
+    if unshared:
         typer.secho(
-            "⚠️ Multiple workers with the memory cache: rate limits/sessions are per worker. "
-            "Use CACHE_DRIVER=redis for shared state.",
+            f"⚠️ Multiple workers with CACHE_DRIVER={unshared}: rate limits and server-side sessions are not "
+            "reliably shared. Use CACHE_DRIVER=auto (no extra service) or CACHE_DRIVER=redis.",
             fg=typer.colors.YELLOW,
         )
+    os.environ["LILA_WORKERS"] = str(workers)  # tells each worker whether CACHE_DRIVER=auto must share
     server = (server or str(ENV_CONFIG.get("LILA_SERVER", "uvicorn") or "uvicorn")).lower()
     if server == "granian":
         try:

@@ -75,6 +75,23 @@ class DeployTests(unittest.TestCase):
                 ps1_content = f.read()
             self.assertIn("lila run --host 127.0.0.1 --port 4000 -w 3 --proxy-headers", ps1_content)
 
+    def test_workers_warning_depends_on_the_cache_driver(self):
+        from typer.testing import CliRunner
+
+        from lila.cli.deploy import app
+        from lila.testing import override_env
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            args = ["-o", os.path.join(tmp_dir, "deploy"), "-d", "example.com"]
+            for driver, workers, warns in (
+                ("memory", "2", True), ("file", "2", True), ("memory", "1", False),
+                ("auto", "2", False), ("sqlite", "2", False), ("redis", "2", False),
+            ):
+                with override_env(CACHE_DRIVER=driver, DEBUG="False"):
+                    result = CliRunner().invoke(app, args + ["-w", workers])
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(f"CACHE_DRIVER={driver}" in result.output, warns, (driver, workers))
+
 
 if __name__ == "__main__":
     unittest.main()

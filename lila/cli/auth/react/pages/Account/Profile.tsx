@@ -26,7 +26,7 @@ export default function Profile({
 
   const startSetup = async () => {
     try {
-      const res = await http.post("/profile/2fa/setup", {});
+      const res = await http("/profile/2fa/setup", { method: "POST", body: {} });
       if (res?.success) {
         setBackupCodes(null);
         setSetupData({ qr_svg: res.qr_svg, secret: res.secret });

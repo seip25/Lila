@@ -119,7 +119,7 @@ class ServerLoggingTests(unittest.TestCase):
         }
         with patch("os.path.exists", return_value=True), patch.dict(
             sys.modules, {"uvicorn": SimpleNamespace(run=fake_run)}
-        ):
+        ), patch.dict(os.environ):
             cli_main.run(
                 host="127.0.0.1",
                 port=8000,
@@ -133,6 +133,43 @@ class ServerLoggingTests(unittest.TestCase):
             )
         self.assertIs(captured["access_log"], False)
         self.assertEqual(captured["log_level"], "warning")
+
+    def test_lila_run_warns_about_workers_only_without_a_shared_cache(self):
+        import contextlib
+        import io
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from lila.cli import main as cli_main
+        from lila.core.config import ConfigLoader
+
+        told = []
+
+        def output(driver, workers):
+            ConfigLoader._loaded = True
+            ConfigLoader._data = {"DEBUG": False, "CACHE_DRIVER": driver, "LILA_SERVER": "uvicorn"}
+            out = io.StringIO()
+            with patch("os.path.exists", return_value=True), patch.dict(
+                sys.modules, {"uvicorn": SimpleNamespace(run=lambda *a, **k: told.append(os.environ["LILA_WORKERS"]))}
+            ), patch.dict(os.environ), contextlib.redirect_stdout(out):
+                cli_main.run(
+                    host="127.0.0.1", port=8000, workers=workers, proxy_headers=True,
+                    forwarded_allow_ips="127.0.0.1", server="uvicorn", max_rss=0,
+                    access_log=None, log_level="",
+                )
+            return out.getvalue()
+
+        for driver in ("auto", "mmap", "sqlite", "redis", " SQLite "):
+            self.assertNotIn("CACHE_DRIVER", output(driver, 2), driver)
+        for driver in ("memory", "file"):
+            text = output(driver, 2)
+            self.assertIn(f"CACHE_DRIVER={driver}", text)
+            self.assertIn("CACHE_DRIVER=auto", text)
+            self.assertIn("CACHE_DRIVER=redis", text)
+        told.clear()
+        self.assertNotIn("CACHE_DRIVER", output("memory", 1))
+        output("auto", 3)
+        self.assertEqual(told, ["1", "3"])  # what CACHE_DRIVER=auto reads in each worker
 
 
 if __name__ == "__main__":

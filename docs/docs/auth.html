@@ -276,8 +276,9 @@ async def login_example(password: str) -> str:
 
       <div class="bg-yellow-50 dark:bg-yellow-950/20 border-l-4 border-yellow-500 dark:border-yellow-400/80 p-4 rounded-r-xl my-4 text-sm text-slate-700 dark:text-slate-300">
         <strong>Security reminders:</strong> cookies are signed, not encrypted — keep secrets out of the
-        session; the login failure counter is stored in the cache, so use
-        <code>CACHE_DRIVER=redis</code> if you run multiple workers; and always set a strong
+        session; the login failure counter is stored in the cache, so do not use
+        <code>CACHE_DRIVER=memory</code> with several workers (the default <code>auto</code> shares it);
+        and always set a strong
         <code>SECRET_KEY</code> in production (<code>lila secret-key</code>).
       </div>
 

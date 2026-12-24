@@ -192,7 +192,7 @@ def _collect_project_info(project_dir_name: str) -> dict:
         "LANG_DEFAULT": _prompt("Default language (en/es/...)", "Idioma por defecto (en/es/...)", "en"),
         "DESCRIPTION_DEFAULT": _prompt("SEO meta description", "SEO meta descripción", "Built with Lila Framework"),
         "KEYWORDS_DEFAULT": _prompt("SEO keywords", "SEO palabras clave", "python, starlette, spa, web, framework"),
-        "CACHE_DRIVER": "memory",
+        "CACHE_DRIVER": "auto",
         "DB_TYPE": "sqlite",
         "DB_NAME": "lila",
     }
@@ -254,9 +254,10 @@ DESCRIPTION_DEFAULT={_env_value(project_info["DESCRIPTION_DEFAULT"])}
 KEYWORDS_DEFAULT={_env_value(project_info["KEYWORDS_DEFAULT"])}
 AUTHOR_DEFAULT={_env_value(project_info["AUTHOR_DEFAULT"])}
 
-# ─── Cache Driver (memory | redis | file) ───────────────
-# memory = default for 1-2 workers; redis = shared/multi-worker; file = fallback
-CACHE_DRIVER="memory"
+# ─── Cache Driver (auto | memory | mmap | sqlite | redis | file) ───
+# auto = in-process with 1 worker, shared memory (mmap) with 2 or more;
+# sqlite = shared and kept on disk; redis = shared between servers
+CACHE_DRIVER="auto"
 CACHE_DIR="app/cache/data"
 REDIS_HOST="127.0.0.1"
 REDIS_PORT=6379

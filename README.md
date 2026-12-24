@@ -37,9 +37,10 @@ reachable, and a file cache fallback.
   `<x-button>`, `<x-datatable>`, `<x-modal>`, `<x-drawer>`, etc.), `request.flash()`,
   and `data-lila-form` / `data-action` build interactive UIs without page scripts.
 - 💾 **Zero infrastructure by default**: Async SQLite with WAL, in-memory LRU
-  cache, `CACHE_DRIVER="sqlite"` (WAL + mmap) for **multi-worker shared cache
-  without Redis**, and `CACHE_DRIVER="file"` fallback. `CACHE_DRIVER="redis"` is
-  used only when installed and reachable.
+  cache with one worker and **shared memory between workers without Redis**
+  (`CACHE_DRIVER="auto"`), `CACHE_DRIVER="sqlite"` to keep the shared cache on
+  disk, and `CACHE_DRIVER="file"`. `CACHE_DRIVER="redis"` is used only when
+  installed and reachable.
 - 🗄️ **Real migrations & rich ActiveRecord**: `lila migrate` creates tables, adds
   and renames columns and creates indexes; `BaseModel` includes lifecycle hooks
   (`before_insert`/`after_update`/...), `bulk_insert_async`/`upsert_async`, and
@@ -275,9 +276,12 @@ await Cache.delete_async("key")
 await Cache.clear_async(include_sessions=False)
 ```
 
-`CACHE_DRIVER` accepts `memory` (default), `sqlite` (portable WAL+mmap shared
-cache across 2+ workers without Redis), `redis`, or `file`. Redis is probed
-lazily; if it is down Lila continues with the in-memory cache and logs once.
+`CACHE_DRIVER` accepts `auto` (default: `memory` with one worker and in desktop
+apps, `mmap` with more), `memory`, `mmap` (memory shared by the workers of one
+machine: cache, counters and server-side sessions, standard library only),
+`sqlite` (shared too, and kept on disk after a restart), `redis`, or `file`.
+Redis is probed lazily; if it is down Lila continues with the in-memory cache
+and logs once.
 
 ### AI with PII masking
 

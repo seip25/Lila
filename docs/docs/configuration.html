@@ -210,7 +210,7 @@ KEYWORDS_DEFAULT="python, lila, spa, fast"
 AUTHOR_DEFAULT="Lila Developer"
 
 # ─── Cache ────────────────────────────────────────────
-CACHE_DRIVER="memory"          # memory | redis | file
+CACHE_DRIVER="auto"            # auto | memory | mmap | sqlite | redis | file
 CACHE_DIR="app/cache/data"
 CACHE_MAX_ITEMS=10000
 CACHE_DEFAULT_TTL=300
@@ -324,8 +324,8 @@ STRIPE_API_KEY="sk_test_..."
                         <tr class="bg-slate-50 dark:bg-[#100d1c]">
                             <td class="px-4 py-3 font-mono text-lila-700 dark:text-lila-300 font-medium">CACHE_DRIVER</td>
                             <td class="px-4 py-3 text-slate-600 dark:text-slate-300">str</td>
-                            <td class="px-4 py-3"><code class="code-inline">"memory"</code></td>
-                            <td class="px-4 py-3 text-slate-600 dark:text-slate-400"><code>memory</code>, <code>redis</code> (only if reachable) or <code>file</code></td>
+                            <td class="px-4 py-3"><code class="code-inline">"auto"</code></td>
+                            <td class="px-4 py-3 text-slate-600 dark:text-slate-400"><code>auto</code> (<code>memory</code> with 1 worker, <code>mmap</code> with more), <code>memory</code>, <code>mmap</code>, <code>sqlite</code>, <code>redis</code> (only if reachable) or <code>file</code></td>
                         </tr>
                         <tr class="bg-white dark:bg-[#141124]">
                             <td class="px-4 py-3 font-mono text-lila-700 dark:text-lila-300 font-medium">CACHE_DIR / CACHE_MAX_ITEMS / CACHE_DEFAULT_TTL</td>

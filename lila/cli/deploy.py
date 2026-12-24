@@ -61,7 +61,7 @@ def generate_deploy_files(
 
     # 4. Resolve workers
     if workers is None:
-        cache_driver = str(ENV_CONFIG.get("CACHE_DRIVER", "memory")).lower()
+        cache_driver = str(ENV_CONFIG.get("CACHE_DRIVER", "auto")).lower()
         workers = 2 if cache_driver == "redis" else 1
 
     # 5. Resolve service name (.env SERVICE_NAME, then folder name)
@@ -312,7 +312,9 @@ def deploy(
     """
     if ctx.invoked_subcommand is not None:
         return
-    from lila.core.config import ConfigLoader, ENV_CONFIG, get_secret_key, _is_placeholder_secret
+    from lila.core.config import (
+        ConfigLoader, ENV_CONFIG, get_secret_key, _is_placeholder_secret, unshared_cache_driver,
+    )
 
     ConfigLoader.load()
 
@@ -330,16 +332,18 @@ def deploy(
             typer.secho(w, fg=typer.colors.YELLOW)
         typer.echo("")
 
-    cache_driver = str(ENV_CONFIG.get("CACHE_DRIVER", "memory")).lower()
+    cache_driver = str(ENV_CONFIG.get("CACHE_DRIVER", "auto")).lower()
     if with_worker and cache_driver != "redis":
         typer.secho(
             "ℹ️  The worker unit will consume the SQLite task queue (app/data/lila_tasks.db); "
             "set TASKS_IN_PROCESS=false in .env so web workers leave the queue to it.",
             fg=typer.colors.CYAN,
         )
-    if workers and workers > 1 and cache_driver != "redis":
+    unshared = unshared_cache_driver(workers or 1, cache_driver)
+    if unshared:
         typer.secho(
-            "⚠️  Multiple workers with the memory cache: sessions/rate limits are per process.",
+            f"⚠️  Multiple workers with CACHE_DRIVER={unshared}: rate limits and server-side sessions are not "
+            "reliably shared. Use CACHE_DRIVER=auto (no extra service) or CACHE_DRIVER=redis.",
             fg=typer.colors.YELLOW,
         )
 

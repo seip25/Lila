@@ -1,14 +1,18 @@
 """Lila Framework v2.3.x Cache.
 
 Drivers:
-- ``memory`` (default): in-process LRU + TTL, fastest for single-worker apps.
-- ``sqlite``: zero-infra portable multi-worker shared cache (SQLite WAL + mmap,
-  atomic counters, TTL expiry) — shares cache across 2+ workers without Redis.
+- ``auto`` (default): ``mmap`` with 2+ workers; ``memory`` with one worker and
+  in desktop apps, where there is nobody to share with.
+- ``memory``: in-process LRU + TTL, fastest for single-worker apps.
+- ``mmap``: memory shared by the workers of one machine, standard library only
+  (``lila.core.shared_cache``). Falls back to ``memory`` if it cannot be used.
+- ``sqlite``: shared cache on disk (SQLite WAL, atomic counters, writes grouped
+  in one transaction). It survives restarts.
 - ``redis``: used only when the package is installed AND the server is reachable.
   If Redis is configured but offline, Lila logs once and falls back to memory.
 - ``file``: persistent JSON cache (``app/cache/data``).
 
-No pickle is used for Redis/SQLite/file values: cache poisoning cannot become RCE.
+No pickle is used for mmap/Redis/SQLite/file values: cache poisoning cannot become RCE.
 """
 
 import asyncio
@@ -21,13 +25,16 @@ import time
 import inspect
 import hashlib
 import threading
+import weakref
 from collections import OrderedDict
 from functools import wraps
 from typing import Any, Optional, Union
 
-from lila.core.config import ENV_CONFIG, get_data_path
+from lila.core.config import ENV_CONFIG, get_data_path, has_multiple_workers
+from lila.core.desktop import is_desktop
 from lila.core.logger import Logger
 from lila.core.responses import orjson_dumps, orjson_loads
+from lila.core.system_db import open_sqlite
 
 try:  # optional; the actual import happens in has_redis() to keep `import lila` light
     import importlib.util
@@ -107,7 +114,7 @@ class _SizedLRU(OrderedDict):
 
 
 class Cache:
-    """Zero-infra in-memory LRU cache with optional Redis/file drivers."""
+    """Zero-infra cache: in-process or shared memory, SQLite, Redis or files."""
 
     _driver: str = "memory"
     _configured: bool = False
@@ -125,6 +132,12 @@ class Cache:
     _sqlite_path: Optional[str] = None
     _sqlite_local = threading.local()
     _sqlite_ops: int = 0
+    _sqlite_write_lock = threading.Lock()
+    _sqlite_queues: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()  # event loop -> pending batches
+    _shared = None
+    _shared_options: dict = {}
+    _shared_paused_until: float = 0.0
+    _shared_warned: bool = False
     _lock = threading.RLock()
 
     _REDIS_INCR_LUA = (
@@ -154,10 +167,13 @@ class Cache:
     @classmethod
     def configure(cls, driver: Optional[str] = None, options: Optional[dict] = None) -> None:
         if driver is None:
-            driver = str(ENV_CONFIG.get("CACHE_DRIVER", "memory")).lower().strip()
-        else:
-            driver = str(driver).lower().strip()
-        if driver not in ("memory", "redis", "file", "sqlite"):
+            driver = ENV_CONFIG.get("CACHE_DRIVER", "auto")
+        driver = str(driver or "auto").lower().strip()
+        if driver == "auto":
+            driver = "mmap" if has_multiple_workers() else "memory"
+        if driver == "mmap" and is_desktop():  # one process: nothing to share
+            driver = "memory"
+        if driver not in ("memory", "mmap", "redis", "file", "sqlite"):
             driver = "memory"
 
         cls._options = options or {}
@@ -203,6 +219,16 @@ class Cache:
                 cls._sqlite_path = None
         else:
             cls._sqlite_path = None
+
+        shared_options = {
+            "max_mb": max_mb,
+            "max_items": cls._MAX_ITEMS,
+            "path": str(cls._options.get("path") or ENV_CONFIG.get("CACHE_MMAP_PATH") or os.getenv("CACHE_MMAP_PATH") or ""),
+        }
+        if driver != "mmap" or shared_options != cls._shared_options:
+            cls._close_shared()
+        cls._shared_options = shared_options
+        cls._shared_paused_until = 0.0
 
         cls._driver = driver
         cls._configured = True
@@ -410,122 +436,225 @@ class Cache:
             cls._sqlite_local.conns = conns
         conn = conns.get(path)
         if conn is None:
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            conn = sqlite3.connect(path, timeout=10.0, isolation_level=None, check_same_thread=False)
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            conn.execute("PRAGMA busy_timeout=10000")
+            conn = open_sqlite(path, cls._SQLITE_SCHEMA)
             conn.execute("PRAGMA temp_store=MEMORY")
             conn.execute("PRAGMA mmap_size=67108864")
-            conn.executescript(cls._SQLITE_SCHEMA)
             conns[path] = conn
         return conn
 
     @classmethod
-    def _sqlite_maybe_prune(cls, conn: sqlite3.Connection, now: float) -> None:
-        cls._sqlite_ops += 1
-        if cls._sqlite_ops % 200 == 0:
-            try:
-                conn.execute("DELETE FROM lila_cache WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
-            except Exception:
-                pass
+    def _sqlite_read(cls, keys: list) -> list:
+        """Serialized value (or None) of each key."""
+        conn = cls._sqlite_conn()
+        if conn is None:
+            return [None] * len(keys)
+        now = time.time()
+        found = {}
+        for key in set(keys):
+            row = conn.execute("SELECT value, expires_at FROM lila_cache WHERE key = ?", (key,)).fetchone()
+            # Expired rows are left to the pruning of _sqlite_write: deleting here
+            # could remove the value another worker has just written.
+            if row is not None and (row[1] is None or row[1] > now):
+                found[key] = row[0]
+        return [found.get(key) for key in keys]
 
     @classmethod
     def _sqlite_get(cls, key: str) -> Any:
-        conn = cls._sqlite_conn()
-        if conn is None:
-            return None
-        now = time.time()
         try:
-            row = conn.execute("SELECT value, expires_at FROM lila_cache WHERE key = ?", (key,)).fetchone()
-            if row is None:
-                return None
-            raw, exp = row
-            if exp is not None and exp <= now:
-                conn.execute("DELETE FROM lila_cache WHERE key = ?", (key,))
-                return None
-            return cls._deserialize(raw if isinstance(raw, (bytes, bytearray)) else str(raw).encode("utf-8"))
+            raw = cls._sqlite_read([key])[0]
+            return None if raw is None else cls._sqlite_value(raw)
         except Exception:
             return None
 
     @classmethod
-    def _sqlite_set(cls, key: str, value: Any, ttl: int) -> bool:
-        conn = cls._sqlite_conn()
-        if conn is None:
-            return False
-        now = time.time()
-        exp = now + ttl if ttl > 0 else None
+    async def _sqlite_get_async(cls, key: str) -> Any:
         try:
-            raw = cls._serialize(value)
-            conn.execute(
-                "INSERT INTO lila_cache (key, value, expires_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, expires_at=excluded.expires_at",
-                (key, sqlite3.Binary(raw), exp),
-            )
-            cls._sqlite_maybe_prune(conn, now)
+            raw = await cls._sqlite_submit("_sqlite_read", key)
+            return None if raw is None else cls._sqlite_value(raw)
+        except Exception:
+            return None
+
+    @classmethod
+    def _sqlite_value(cls, raw: Any) -> Any:
+        return cls._deserialize(raw if isinstance(raw, (bytes, bytearray)) else str(raw).encode("utf-8"))
+
+    @classmethod
+    def _sqlite_put(cls, conn: sqlite3.Connection, key: str, raw: bytes, expiry: Optional[float]) -> None:
+        conn.execute(
+            "INSERT INTO lila_cache (key, value, expires_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, expires_at=excluded.expires_at",
+            (key, sqlite3.Binary(raw), expiry),
+        )
+
+    @classmethod
+    def _sqlite_apply(cls, conn: sqlite3.Connection, op: tuple, now: float) -> Any:
+        """Runs one ``(action, key, argument, ttl)`` inside the open transaction."""
+        action, key, argument, ttl = op
+        expiry = now + ttl if ttl > 0 else None
+        if action == "set":
+            cls._sqlite_put(conn, key, argument, expiry)
             return True
+        if action == "incr":
+            row = conn.execute("SELECT value, expires_at FROM lila_cache WHERE key = ?", (key,)).fetchone()
+            count = 1
+            if row is not None and (row[1] is None or row[1] > now):
+                expiry = row[1]
+                try:
+                    count = int(cls._sqlite_value(row[0])) + 1
+                except Exception:
+                    count = 1
+            cls._sqlite_put(conn, key, cls._serialize(count), expiry)
+            return count
+        if action == "delete":
+            is_glob = "*" in key or "?" in key or "[" in key
+            conn.execute(f"DELETE FROM lila_cache WHERE key {'GLOB' if is_glob else '='} ?", (key,))
+        elif argument:  # clear, sessions included
+            conn.execute("DELETE FROM lila_cache")
+        else:
+            conn.execute("DELETE FROM lila_cache WHERE key NOT LIKE 'session:%'")
+        return None
+
+    @classmethod
+    def _sqlite_write(cls, ops: list) -> list:
+        """Runs every op in one transaction (all or nothing) and returns their results.
+
+        One writer per process: threads wait here, on a cheap lock, instead of
+        inside SQLite, where waiting means sleeping between retries.
+        """
+        with cls._sqlite_write_lock:
+            conn = cls._sqlite_conn()
+            if conn is None:
+                raise sqlite3.OperationalError("the SQLite cache is not configured")
+            now = time.time()
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                results = [cls._sqlite_apply(conn, op, now) for op in ops]
+                cls._sqlite_ops += len(ops)
+                if cls._sqlite_ops >= 500:
+                    cls._sqlite_ops = 0
+                    conn.execute("DELETE FROM lila_cache WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            return results
+
+    @classmethod
+    async def _sqlite_submit(cls, run: str, op: Any) -> Any:
+        """Queues one op for ``_sqlite_read`` or ``_sqlite_write``. Those that
+        arrive while a batch is running travel together in the next one, so N
+        requests cost one thread hop and, when writing, one commit."""
+        loop = asyncio.get_running_loop()
+        queue = cls._sqlite_queues.setdefault(loop, {}).setdefault(run, {"ops": [], "task": None})
+        future = loop.create_future()
+        queue["ops"].append((op, future))
+        if queue["task"] is None or queue["task"].done():
+            queue["task"] = loop.create_task(cls._sqlite_drain(getattr(cls, run), queue))
+        return await future
+
+    @classmethod
+    async def _sqlite_drain(cls, run: Any, queue: dict) -> None:
+        batch: list = []
+        try:
+            while queue["ops"]:
+                batch, queue["ops"] = queue["ops"][:500], queue["ops"][500:]
+                try:
+                    results = await asyncio.to_thread(run, [op for op, _ in batch])
+                except Exception as exc:
+                    for _, future in batch:
+                        if not future.done():  # done = the client left
+                            future.set_exception(exc)
+                else:
+                    for (_, future), result in zip(batch, results):
+                        if not future.done():
+                            future.set_result(result)
+        finally:
+            queue["task"] = None  # it would keep a closed loop alive
+            # Only when the loop is closing: never leave a request waiting.
+            for _, future in batch + queue["ops"]:
+                if not future.done():
+                    future.cancel()
+
+    @classmethod
+    def _sqlite_set(cls, key: str, value: Any, ttl: int) -> bool:
+        try:
+            return cls._sqlite_write([("set", key, cls._serialize(value), ttl)])[0]
+        except Exception:
+            return False
+
+    @classmethod
+    async def _sqlite_set_async(cls, key: str, value: Any, ttl: int) -> bool:
+        try:
+            return await cls._sqlite_submit("_sqlite_write", ("set", key, cls._serialize(value), ttl))
         except Exception:
             return False
 
     @classmethod
     def _sqlite_incr(cls, key: str, ttl: int) -> int:
-        conn = cls._sqlite_conn()
-        if conn is None:
-            return cls._memory_incr(key, ttl)
-        now = time.time()
-        exp = now + ttl if ttl > 0 else None
         try:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                row = conn.execute("SELECT value, expires_at FROM lila_cache WHERE key = ?", (key,)).fetchone()
-                new_val = 1
-                next_exp = exp
-                if row is not None and (row[1] is None or row[1] > now):
-                    try:
-                        cur = cls._deserialize(row[0] if isinstance(row[0], (bytes, bytearray)) else str(row[0]).encode("utf-8"))
-                        new_val = int(cur) + 1
-                    except Exception:
-                        new_val = 1
-                    next_exp = row[1]
-                conn.execute(
-                    "INSERT INTO lila_cache (key, value, expires_at) VALUES (?, ?, ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value, expires_at=excluded.expires_at",
-                    (key, sqlite3.Binary(cls._serialize(new_val)), next_exp),
-                )
-                conn.execute("COMMIT")
-            except Exception:
-                conn.execute("ROLLBACK")
-                raise
-            cls._sqlite_maybe_prune(conn, now)
-            return new_val
+            return cls._sqlite_write([("incr", key, None, ttl)])[0]
+        except Exception:
+            return cls._memory_incr(key, ttl)
+
+    @classmethod
+    async def _sqlite_incr_async(cls, key: str, ttl: int) -> int:
+        try:
+            return await cls._sqlite_submit("_sqlite_write", ("incr", key, None, ttl))
         except Exception:
             return cls._memory_incr(key, ttl)
 
     @classmethod
     def _sqlite_delete(cls, key: str) -> None:
-        conn = cls._sqlite_conn()
-        if conn is None:
-            return
         try:
-            if "*" in key or "?" in key or "[" in key:
-                conn.execute("DELETE FROM lila_cache WHERE key GLOB ?", (key,))
-            else:
-                conn.execute("DELETE FROM lila_cache WHERE key = ?", (key,))
+            cls._sqlite_write([("delete", key, None, 0)])
+        except Exception:
+            pass
+
+    @classmethod
+    async def _sqlite_delete_async(cls, key: str) -> None:
+        try:
+            await cls._sqlite_submit("_sqlite_write", ("delete", key, None, 0))
         except Exception:
             pass
 
     @classmethod
     def _sqlite_clear(cls, include_sessions: bool = False) -> None:
-        conn = cls._sqlite_conn()
-        if conn is None:
-            return
         try:
-            if include_sessions:
-                conn.execute("DELETE FROM lila_cache")
-            else:
-                conn.execute("DELETE FROM lila_cache WHERE key NOT LIKE 'session:%'")
+            cls._sqlite_write([("clear", "", include_sessions, 0)])
         except Exception:
             pass
+
+    # --------------------------------------------------------------------------
+    # Shared memory helpers (CACHE_DRIVER=mmap, see lila/core/shared_cache.py)
+    # --------------------------------------------------------------------------
+    @classmethod
+    def _shared_call(cls, name: str, *args) -> tuple:
+        """``(True, result)``, or ``(False, None)`` when the caller must use the
+        memory of this process because the shared one is not available."""
+        try:
+            if cls._shared_paused_until:
+                if time.monotonic() < cls._shared_paused_until:
+                    return False, None
+                cls._shared_paused_until = 0.0
+            shared = cls._shared
+            if shared is None or shared.closed:
+                from lila.core.shared_cache import SharedCache
+
+                shared = cls._shared = SharedCache.open(get_data_path(), **cls._shared_options)
+            return True, getattr(shared, name)(*args)
+        except Exception as exc:
+            if isinstance(exc, (OSError, RuntimeError)):  # locked, no space, no permission...
+                cls._shared_paused_until = time.monotonic() + 5.0
+            if not cls._shared_warned:
+                cls._shared_warned = True
+                Logger.warning(f"[Lila Cache] Shared memory unavailable ({exc!r}); each worker uses its own memory.")
+            return False, None
+
+    @classmethod
+    def _close_shared(cls) -> None:
+        shared, cls._shared = cls._shared, None
+        if shared is not None:
+            shared.close()
 
     @classmethod
     def _file_delete_pattern(cls, pattern: str) -> None:
@@ -724,6 +853,10 @@ class Cache:
                 value = cls._file_get(key)
                 if value is not None:
                     return value
+        if driver == "mmap":
+            done, value = cls._shared_call("get", key)
+            if done:
+                return default if value is None else value
         if driver == "sqlite":
             value = cls._sqlite_get(key)
             return default if value is None else value
@@ -752,6 +885,8 @@ class Cache:
             if cls._file_dir and cls._file_set(key, value, ttl):
                 return True
             return cls._memory_set(key, value, ttl)
+        if driver == "mmap" and cls._shared_call("set", key, value, ttl)[0]:
+            return True
         if driver == "sqlite":
             if cls._sqlite_set(key, value, ttl):
                 return True
@@ -789,6 +924,8 @@ class Cache:
         else:
             with cls._lock:
                 cls._DATA.pop(key, None)
+        if driver == "mmap":
+            cls._shared_call("delete_pattern" if is_glob else "delete", key)
         if cls._sqlite_path:
             cls._sqlite_delete(key)
         if cls._file_dir:
@@ -824,6 +961,8 @@ class Cache:
             else:
                 for k in [k for k in cls._DATA if not k.startswith("session:")]:
                     cls._DATA.pop(k, None)
+        if driver == "mmap":
+            cls._shared_call("clear", include_sessions)
         if cls._sqlite_path:
             cls._sqlite_clear(include_sessions=include_sessions)
         cls._file_clear(include_sessions=include_sessions)
@@ -861,6 +1000,10 @@ class Cache:
                     return int(value)
                 except Exception as exc:
                     cls._mark_redis_down(exc)
+        if driver == "mmap":
+            done, value = cls._shared_call("incr", key, ttl)
+            if done:
+                return value
         if driver == "sqlite":
             return cls._sqlite_incr(key, ttl)
         if driver == "file":
@@ -886,8 +1029,12 @@ class Cache:
                 value = await asyncio.to_thread(cls._file_get, key)
                 if value is not None:
                     return value
+        if driver == "mmap":  # microseconds: cheaper than any thread hop
+            done, value = cls._shared_call("get", key)
+            if done:
+                return default if value is None else value
         if driver == "sqlite":
-            value = await asyncio.to_thread(cls._sqlite_get, key)
+            value = await cls._sqlite_get_async(key)
             return default if value is None else value
         if driver == "file":
             value = await asyncio.to_thread(cls._file_get, key)
@@ -914,8 +1061,10 @@ class Cache:
             if cls._file_dir and await asyncio.to_thread(cls._file_set, key, value, ttl):
                 return True
             return cls._memory_set(key, value, ttl)
+        if driver == "mmap" and cls._shared_call("set", key, value, ttl)[0]:
+            return True
         if driver == "sqlite":
-            if await asyncio.to_thread(cls._sqlite_set, key, value, ttl):
+            if await cls._sqlite_set_async(key, value, ttl):
                 return True
             return cls._memory_set(key, value, ttl)
         if driver == "file":
@@ -950,8 +1099,13 @@ class Cache:
                     cls._DATA.pop(k, None)
             else:
                 cls._DATA.pop(key, None)
+        if driver == "mmap":
+            if is_glob and not (key.startswith("model:") and key.endswith(":*") and key.count(":") == 2):
+                await asyncio.to_thread(cls._shared_call, "delete_pattern", key)  # scans the index
+            else:
+                cls._shared_call("delete_pattern" if is_glob else "delete", key)
         if cls._sqlite_path:
-            await asyncio.to_thread(cls._sqlite_delete, key)
+            await cls._sqlite_delete_async(key)
         if cls._file_dir:
             if is_glob:
                 await asyncio.to_thread(cls._file_delete_pattern, key)
@@ -985,6 +1139,8 @@ class Cache:
             else:
                 for k in [k for k in cls._DATA if not k.startswith("session:")]:
                     cls._DATA.pop(k, None)
+        if driver == "mmap":
+            await asyncio.to_thread(cls._shared_call, "clear", include_sessions)
         if cls._sqlite_path:
             await asyncio.to_thread(cls._sqlite_clear, include_sessions)
         if cls._file_dir:
@@ -1002,8 +1158,12 @@ class Cache:
                     return int(value)
                 except Exception as exc:
                     cls._mark_redis_down(exc)
+        if driver == "mmap":
+            done, value = cls._shared_call("incr", key, ttl)
+            if done:
+                return value
         if driver == "sqlite":
-            return await asyncio.to_thread(cls._sqlite_incr, key, ttl)
+            return await cls._sqlite_incr_async(key, ttl)
         if driver == "file":
             return await asyncio.to_thread(cls._file_incr, key, ttl)
         return cls._memory_incr(key, ttl)
@@ -1035,6 +1195,7 @@ class Cache:
                 pass
             cls._redis_sync = None
         cls._close_sqlite_local()
+        cls._close_shared()
 
     @classmethod
     def close(cls) -> None:
@@ -1045,27 +1206,31 @@ class Cache:
                 pass
             cls._redis_sync = None
         cls._close_sqlite_local()
+        cls._close_shared()
 
     @classmethod
     def stats(cls) -> dict:
         now = time.time()
         with cls._lock:
             valid_items = sum(1 for _, exp in cls._DATA.values() if exp > now)
+        driver = cls._get_driver()
+        shared = (cls._shared_call("stats")[1] or {}) if driver == "mmap" else {}
         active_backend = (
-            "redis" if cls._redis_sync is not None or cls._redis_async is not None
+            "mmap" if shared
+            else "redis" if cls._redis_sync is not None or cls._redis_async is not None
             else "sqlite" if cls._driver == "sqlite" and cls._sqlite_path
             else "file" if cls._driver == "file"
             else "memory"
         )
         return {
-            "driver": cls._get_driver(),
+            "driver": driver,
             "active_backend": active_backend,
-            "memory_items": valid_items,
+            "memory_items": shared.get("items", valid_items),
             "max_items": cls._MAX_ITEMS,
-            "memory_mb": round(cls._DATA.total_bytes / (1024 * 1024), 2),
+            "memory_mb": round(shared.get("bytes", cls._DATA.total_bytes) / (1024 * 1024), 2),
             "max_mb": round(cls._MAX_BYTES / (1024 * 1024), 2),
             "redis_available": has_redis(),
-            "multi_worker_shared": active_backend in ("redis", "sqlite", "file"),
+            "multi_worker_shared": active_backend in ("mmap", "redis", "sqlite", "file"),
         }
 
 

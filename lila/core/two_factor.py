@@ -20,7 +20,7 @@ import struct
 import threading
 import time
 import urllib.parse
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -546,21 +546,21 @@ class TwoFactor:
         if subject:
             replay_key = f"totp:used:{subject}:{matched_step}"
             ttl = interval * (window + 2)
-            # Check local lock first, then shared Cache (SQLite / Redis / memory)
+            # Claim the code in one step, first in this process and then in the
+            # shared Cache. A separate get + set lets parallel requests on other
+            # workers read "unused" and all accept the same code.
             with _REPLAY_LOCK:
                 _replay_cleanup(now)
                 if _REPLAY_USED.get(replay_key, 0.0) > now:
                     return False
+                _REPLAY_USED[replay_key] = now + ttl
             try:
                 from lila.core.cache import Cache
-                already = await Cache.get_async(replay_key)
-                if already is not None:
+
+                if await Cache.incr_async(replay_key, ttl=ttl) > 1:
                     return False
-                await Cache.set_async(replay_key, 1, ttl=ttl)
             except Exception:
                 pass
-            with _REPLAY_LOCK:
-                _REPLAY_USED[replay_key] = now + ttl
         return True
 
     @staticmethod
@@ -678,6 +678,30 @@ class TwoFactor:
 
         remaining = [d for i, d in enumerate(digests) if i != matched_idx]
         return True, json.dumps(remaining)
+
+    @staticmethod
+    async def use_backup_code_async(row: Any, code: str, column: str = "totp_backup_codes") -> bool:
+        """Verifies a recovery code of ``row`` (a model instance) and spends it.
+
+        Use this to sign in instead of ``verify_backup_code`` plus an update:
+        between those two steps a parallel request could reuse the code, or
+        write back a list where codes already spent are valid again.
+        """
+        from sqlalchemy import select
+
+        model = type(row)
+        row_id = getattr(row, model._primary_key)
+        stored = getattr(row, column, None)
+        for _ in range(20):  # each retry means that another code was spent meanwhile
+            valid, remaining = TwoFactor.verify_backup_code(code, stored)
+            if not valid:
+                return False
+            if await model.update_if_async(row_id, {column: stored}, {column: remaining}):
+                return True
+            async with model.get_connection().transaction() as session:
+                query = select(getattr(model, column)).where(getattr(model, model._primary_key) == row_id)
+                stored = (await session.execute(query)).scalar()
+        return False
 
 
 TOTP = TwoFactor
