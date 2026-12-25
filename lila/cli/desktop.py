@@ -59,20 +59,6 @@ def find_free_port(preferred_port: int = 8000) -> int:
         return s.getsockname()[1]
 
 
-def wait_for_server(host: str, port: int, timeout: float = 10.0, error_holder: Optional[list] = None) -> bool:
-    """Polls host:port until it accepts TCP connections."""
-    start = time.time()
-    while time.time() - start < timeout:
-        if error_holder:
-            return False
-        try:
-            with socket.create_connection((host, port), timeout=0.2):
-                return True
-        except (socket.error, ConnectionRefusedError, OSError):
-            time.sleep(0.1)
-    return False
-
-
 def run_uvicorn_thread(host: str, port: int, server_holder: list, error_holder: list):
     """Runs uvicorn in a background thread with signal handlers disabled."""
     try:
@@ -375,7 +361,17 @@ def dev(
     )
     server_thread.start()
 
-    if not wait_for_server("127.0.0.1", target_port, timeout=10.0, error_holder=error_holder):
+    # Load the window library while the server starts (both take a while).
+    has_webview = False
+    try:
+        import webview
+        has_webview = True
+    except ImportError:
+        pass
+
+    from lila.core.desktop_server import release_instance_lock, stop_server, wait_until_ready
+
+    if not wait_until_ready(server_holder, error_holder, server_thread):
         typer.secho("❌ Failed to start background Lila server.", fg=typer.colors.RED)
         if error_holder:
             import traceback
@@ -385,14 +381,6 @@ def dev(
         raise typer.Exit(code=1)
 
     url = f"http://127.0.0.1:{target_port}/?_dt={desktop_token}"
-
-    # Try pywebview first
-    has_webview = False
-    try:
-        import webview
-        has_webview = True
-    except ImportError:
-        pass
 
     bridge = DesktopBridge()
     set_desktop_local_port(target_port)
@@ -473,8 +461,8 @@ def dev(
             signal_shutdown()
         except Exception:
             pass
-        if server_holder:
-            server_holder[0].should_exit = True
+        stop_server(server_holder, server_thread)
+        release_instance_lock(lock_handle)
 
     typer.echo("🛑 Lila Desktop closed.")
 
@@ -805,18 +793,16 @@ def run_server():
         except Exception:
             pass
 
-threading.Thread(target=run_server, daemon=True).start()
+server_thread = threading.Thread(target=run_server, daemon=True)
+server_thread.start()
 
-server_ready = False
-for _ in range(150):
-    if error_holder:
-        break
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.1):
-            server_ready = True
-            break
-    except Exception:
-        time.sleep(0.1)
+try:
+    import webview  # loaded while the server starts (both take a while)
+except ImportError:
+    pass
+
+from lila.core.desktop_server import release_instance_lock, stop_server, wait_until_ready
+server_ready = wait_until_ready(server_holder, error_holder, server_thread)
 
 url = f"http://127.0.0.1:{{port}}/?_dt={{desktop_token}}"
 err_html = None
@@ -899,8 +885,8 @@ finally:
         signal_shutdown()
     except Exception:
         pass
-    if server_holder:
-        server_holder[0].should_exit = True
+    stop_server(server_holder, server_thread)
+    release_instance_lock(_instance_lock)
 '''
 
     work_dir = os.path.join(build_root, "work")

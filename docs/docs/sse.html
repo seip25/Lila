@@ -196,6 +196,7 @@ await notifications.publish({&quot;message&quot;: &quot;Invoice paid&quot;}, eve
       </div>
       <ul class="list-disc pl-6 space-y-1 text-sm mb-4">
         <li><strong><code>Last-Event-ID</code> replay:</strong> pass <code>Channel("notifications", history=50)</code> to retain recent events; reconnecting browsers automatically receive missed events via the standard <code>Last-Event-ID</code> header.</li>
+        <li>A channel per user or order (<code>Channel(f"order:{id}")</code>) is freed when nobody uses it; the last 1,000 with <code>history</code> are kept for reconnections.</li>
         <li>Heartbeats every 15 s keep proxies from closing idle streams; disconnected clients are detected and cleaned up.</li>
         <li>Slow clients never block others: each subscriber has a bounded queue (oldest messages dropped).</li>
         <li>Responses are never gzipped/buffered and carry <code>X-Accel-Buffering: no</code> for Nginx.</li>

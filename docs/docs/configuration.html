@@ -215,6 +215,8 @@ CACHE_DIR="app/cache/data"
 CACHE_MAX_ITEMS=10000
 CACHE_DEFAULT_TTL=300
 MODEL_CACHE_TTL=5
+DB_INLINE_READ_MS=15
+LILA_PRELOAD=True
 
 # ─── Your Custom Variables ─────────────────────────────
 # Add any variable here and access it via ENV_CONFIG
@@ -337,7 +339,19 @@ STRIPE_API_KEY="sk_test_..."
                             <td class="px-4 py-3 font-mono text-lila-700 dark:text-lila-300 font-medium">MODEL_CACHE_TTL</td>
                             <td class="px-4 py-3 text-slate-600 dark:text-slate-300">int</td>
                             <td class="px-4 py-3"><code class="code-inline">5</code></td>
-                            <td class="px-4 py-3 text-slate-600 dark:text-slate-400">Seconds a model read stays in the single-flight cache</td>
+                            <td class="px-4 py-3 text-slate-600 dark:text-slate-400">Seconds a model read stays in the single-flight cache (<code>0</code> = off)</td>
+                        </tr>
+                        <tr class="bg-white dark:bg-[#141124]">
+                            <td class="px-4 py-3 font-mono text-lila-700 dark:text-lila-300 font-medium">DB_INLINE_READ_MS</td>
+                            <td class="px-4 py-3 text-slate-600 dark:text-slate-300">int</td>
+                            <td class="px-4 py-3"><code class="code-inline">15</code></td>
+                            <td class="px-4 py-3 text-slate-600 dark:text-slate-400">Milliseconds a SQLite read may run in the event loop before it moves to a thread (<code>0</code> = always a thread)</td>
+                        </tr>
+                        <tr class="bg-slate-50 dark:bg-[#100d1c]">
+                            <td class="px-4 py-3 font-mono text-lila-700 dark:text-lila-300 font-medium">LILA_PRELOAD</td>
+                            <td class="px-4 py-3 text-slate-600 dark:text-slate-300">bool</td>
+                            <td class="px-4 py-3"><code class="code-inline">True</code></td>
+                            <td class="px-4 py-3 text-slate-600 dark:text-slate-400">Linux, 2+ workers: load the app once and share its memory between workers</td>
                         </tr>
                         <tr class="bg-white dark:bg-[#141124]">
                             <td class="px-4 py-3 font-mono text-lila-700 dark:text-lila-300 font-medium">LILA_ACCESS_LOG</td>

@@ -230,8 +230,13 @@ class Product(BaseModel):
   columns cannot be restored. `lila.core.migrations.auto_migrate_async()` and
   `discover_and_import_models()` run safe additive migrations automatically at
   `App` startup when frozen (`sys.frozen`) or when `LILA_AUTO_MIGRATE=1`.
+- Own SELECTs in async code: `await db.read_async(stmt, params=None)` → list of
+  dicts (Core/ORM columns or `text()`), the path every model read uses. On
+  SQLite short reads run in the event loop (`DB_INLINE_READ_MS=15`, read-only
+  connection) and long ones move to a thread by themselves; `0` = always a
+  thread. It sees committed data only: inside `transaction()` use its session.
 - Cache invalidation is per process and also sent to Redis when configured; the
-  model read cache defaults to `MODEL_CACHE_TTL=5`. Cached reads are returned as
+  model read cache defaults to `MODEL_CACHE_TTL=5` (`0` = off). Cached reads are returned as
   copies (mutating a result never changes the cache).
 - Filters, `order_by` and `select` accept only table columns; an unknown filter
   raises `ValueError`. Reads default to `active=1` unless the caller explicitly
@@ -575,6 +580,10 @@ return render(
   `--access-log/--no-access-log --log-level <level>` (silences access logs when
   `DEBUG=False` unless opted in), and `--graceful-timeout`
   (`LILA_GRACEFUL_TIMEOUT`, default `5`s so open SSE/WS tabs never block exit).
+  With `-w 2` or more on Linux the app is imported once and the workers are
+  forked (`lila.core.prefork`), sharing that memory: open connections and
+  threads in `on_startup`, not at import time. `--no-preload` /
+  `LILA_PRELOAD=False` starts separate processes.
   `lila dev` forces development mode and enables Jinja auto-reload plus an SSE
   watcher for templates/static/locales (works without `watchfiles`).
 - `lila doctor`, `lila routes` — health and route introspection.

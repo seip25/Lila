@@ -30,6 +30,10 @@ _WRITE_SQL = re.compile(
 )
 
 
+# Every Database of this process, so the server can close them before a fork.
+_DATABASES: "weakref.WeakSet" = weakref.WeakSet()
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -85,6 +89,9 @@ class Database:
         self._connected: bool = False
         self._sync_loop = None
         self._write_locks: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+        self._reader = None
+        self._reader_engine = None
+        _DATABASES.add(self)
 
     def _resolve_default_config(self) -> None:
         if self._explicit_config:
@@ -165,7 +172,8 @@ class Database:
             self.engine = create_async_engine(
                 url,
                 connect_args=connect_args,
-                pool_pre_ping=True,
+                # No pre-ping: a local file never drops the connection, and the
+                # ping costs one more thread round trip per transaction.
                 pool_size=int(self.config.get("pool_size", 5)),
                 max_overflow=int(self.config.get("max_overflow", 10)),
             )
@@ -316,6 +324,62 @@ class Database:
         if not self._connected or self.SessionLocal is None:
             self.connect()
         return self.SessionLocal()
+
+    # --------------------------------------------------------------------------
+    # Reads
+    # --------------------------------------------------------------------------
+    def _inline_reader(self):
+        """Reader for short SQLite reads, or ``None`` when it does not apply."""
+        if self.type != "sqlite" or not self.is_async or self.engine is None:
+            return None
+        if self._reader_engine is self.engine:
+            return self._reader
+        self._close_reader()
+        engine = self.engine
+        self._reader_engine = engine
+        path = engine.url.database
+        budget = float(ENV_CONFIG.get("DB_INLINE_READ_MS", 15) or 0)
+        if budget <= 0 or not path or path == ":memory:" or path.startswith("file:"):
+            return None
+        from lila.core.sqlite_reads import InlineReader
+
+        reader = self._reader = InlineReader(path, budget)
+        try:
+            from lila.core import telemetry
+
+            telemetry.register_engine(reader.engine)
+        except Exception:
+            pass
+
+        # ``engine.dispose()`` must release the file too (Windows locks it).
+        @event.listens_for(engine.sync_engine, "engine_disposed")
+        def _dispose(_engine):
+            reader.close()
+
+        return reader
+
+    def _close_reader(self) -> None:
+        reader, self._reader, self._reader_engine = self._reader, None, None
+        if reader is not None:
+            reader.close()
+
+    async def read_async(self, stmt: Any, params: Optional[dict] = None) -> List[Dict[str, Any]]:
+        """Runs a SELECT (SQLAlchemy Core/ORM columns or ``text()``) and returns dicts.
+
+        The fastest way to read: on SQLite short queries run without changing
+        threads, long ones move to a thread by themselves. It sees committed
+        data only; inside a transaction read with its own ``session``.
+        """
+        if not self._connected or self.engine is None:
+            self.connect()
+        reader = self._inline_reader()
+        if reader is not None:
+            rows = reader.fetch(stmt, params)
+            if rows is not None:
+                return rows
+        async with self.engine.connect() as conn:
+            result = await conn.execute(stmt, params or {})
+            return [dict(row) for row in result.mappings().all()]
 
     # --------------------------------------------------------------------------
     # Transactions
@@ -521,6 +585,12 @@ class Database:
                     return dict(getattr(row, "_mapping", {})) if row else None
                 return result
 
+        if not is_write and (return_rows or return_row):
+            reader = self._inline_reader()
+            found = reader.fetch(text(query), params) if reader is not None else None
+            if found is not None:
+                return found if return_rows else (found[0] if found else None)
+
         async with self.engine.connect() as conn:
             result = await conn.execute(text(query), params or {})
             rows = None
@@ -587,6 +657,7 @@ class Database:
                 elif hasattr(self.engine, "dispose"):
                     self.engine.dispose()
         finally:
+            self._close_reader()
             self._connected = False
             self.SessionLocal = None
             if self._sync_loop is not None and not self._sync_loop.is_closed():

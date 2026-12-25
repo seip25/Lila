@@ -198,6 +198,7 @@ lila dev --host 0.0.0.0 --port 8080
 lila run
 lila run -w 2
 lila run --access-log --log-level info --graceful-timeout 5
+lila run -w 2 --no-preload   # separate processes instead of shared memory (Linux)
 
 # Health check and route introspection
 lila doctor

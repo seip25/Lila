@@ -198,6 +198,7 @@ TAILWIND_BIN=/usr/local/bin/tailwindcss lila css build   # use an existing binar
       <p>The memory cache is limited by items <b>and</b> approximate size: <code>CACHE_MAX_MB=64</code> (default). Expired entries go first, then the oldest non-session entries; sessions are evicted last. <code>Cache.stats()</code> reports <code>memory_mb</code>.</p>
       <h3 class="mt-8">5. Faster model reads</h3>
       <p><code>get_all_async</code>, <code>get_by_id_async</code> and <code>paginate_async</code> use SQLAlchemy Core and return dicts directly (≈1.8× faster for 1000 rows than building ORM objects) and never read <code>__private_fields__</code>. On SQLite, writes from one process are queued behind a lock (SQLite has a single writer) so bursts do not fail with "database is locked"; reads stay concurrent (WAL). <code>PRAGMA optimize</code> runs on shutdown.</p>
+      <p>Short SQLite reads run directly in the event loop, on a read-only connection. A read that takes more than <code>DB_INLINE_READ_MS=15</code> milliseconds is stopped and repeated in a thread, so a heavy report never blocks the other users. For your own queries use <code>rows = await connection.read_async(select(Product.name).where(Product.price &gt; 10))</code>: it returns a list of dicts.</p>
       <h3 class="mt-8">6. Templates</h3>
       <p>Compiled Jinja templates are cached on disk in production (<code>app/cache/jinja</code>, disable with <code>JINJA_BYTECODE_CACHE=false</code>): new workers start faster.</p>
       <h3 class="mt-8">7. Server choice and measuring</h3>
@@ -213,6 +214,7 @@ lila run --server granian -w 2 --max-rss 300     # Rust server; restarts a worke
 lila bench http://127.0.0.1:8000/ -c 50 -d 10 --pid &lt;server pid&gt;</code></pre>
         </div>
       </div>
+      <p>On Linux, <code>lila run -w 2</code> loads the app once and forks the workers, which share that memory (184 → 104 MB for two workers of a small project). Open connections and start threads in <code>on_startup</code>, not while the module is imported. <code>--no-preload</code> turns it off. To compare, look at PSS (<code>smem</code>), because RSS counts the shared memory once per worker.</p>
       <p><code>lila bench</code> is a dependency-free keep-alive HTTP load generator: requests/s, p50/p95/p99 latency, status codes and the server RSS. Remember that the global <code>rate_limit</code> (300 req/min per IP by default) answers 429 to a benchmark from one IP; disable it while measuring.</p>
       <h3 class="mt-8">8. Disk</h3>
       <ul class="list-disc pl-6 space-y-1 text-sm mb-4">

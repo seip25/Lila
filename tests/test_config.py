@@ -147,7 +147,7 @@ class ServerLoggingTests(unittest.TestCase):
 
         def output(driver, workers):
             ConfigLoader._loaded = True
-            ConfigLoader._data = {"DEBUG": False, "CACHE_DRIVER": driver, "LILA_SERVER": "uvicorn"}
+            ConfigLoader._data = {"DEBUG": False, "CACHE_DRIVER": driver, "LILA_SERVER": "uvicorn", "LILA_PRELOAD": False}
             out = io.StringIO()
             with patch("os.path.exists", return_value=True), patch.dict(
                 sys.modules, {"uvicorn": SimpleNamespace(run=lambda *a, **k: told.append(os.environ["LILA_WORKERS"]))}

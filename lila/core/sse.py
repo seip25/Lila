@@ -32,8 +32,11 @@ worker (Redis pub/sub); otherwise they stay in the current process.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import threading
 import uuid
+import weakref
+from collections import OrderedDict
 from typing import Any, AsyncIterator, Dict, Optional, Set
 
 from starlette.responses import StreamingResponse
@@ -176,7 +179,13 @@ class Channel:
     ``Last-Event-ID`` automatically receive missed messages.
     """
 
-    _channels: Dict[str, "Channel"] = {}
+    # Weak: a channel per user or order must not stay in memory for ever. The
+    # app's variables and the open streams keep theirs alive; ``_recent`` keeps
+    # the last ones that hold history for clients that will reconnect.
+    _channels: "weakref.WeakValueDictionary[str, Channel]" = weakref.WeakValueDictionary()
+    _recent: "OrderedDict[str, Channel]" = OrderedDict()
+    MAX_RECENT = 1000
+    _ids = itertools.count(1)  # shared: a channel created again never repeats an id
 
     def __new__(cls, name: str, max_queue: int = 100, history: int = 0):
         existing = cls._channels.get(name)
@@ -197,7 +206,6 @@ class Channel:
         self.max_queue = max_queue
         self.history_size = max(0, int(history))
         self._history = deque(maxlen=self.history_size) if self.history_size > 0 else None
-        self._seq = 0
         self._subscribers: Set[tuple] = set()  # (queue, key)
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._redis_started = False
@@ -215,12 +223,16 @@ class Channel:
         return len(self._subscribers)
 
     def _next_id(self) -> str:
-        self._seq += 1
-        return f"{_PROCESS_ID[:8]}-{self._seq}"
+        return f"{_PROCESS_ID[:8]}-{next(Channel._ids)}"
 
     def _record_history(self, message: dict) -> None:
         if self._history is not None and message.get("id") is not None:
             self._history.append(message)
+            recent = Channel._recent
+            recent[self.name] = self
+            recent.move_to_end(self.name)
+            while len(recent) > self.MAX_RECENT:
+                recent.popitem(last=False)
 
     def _replay_since(self, last_id: str, key: Optional[str]) -> list:
         if not last_id or self._history is None:
@@ -327,11 +339,22 @@ class Channel:
             return
         self._redis_started = True
         me = _PROCESS_ID
+        topic = f"lila:sse:{self.name}"
+        channel = weakref.ref(self)  # the thread ends when nobody uses the channel
+
+        def deliver(message):
+            target = channel()
+            if target is not None:
+                target._deliver(message)
+
+        def loop_of():
+            target = channel()
+            return target._loop if target is not None else None
 
         def listen():
             import time
 
-            while not is_shutting_down():
+            while not is_shutting_down() and channel() is not None:
                 client = Cache._get_redis_pubsub_sync()
                 if client is None:
                     time.sleep(5)
@@ -339,15 +362,16 @@ class Channel:
                 pubsub = None
                 try:
                     pubsub = client.pubsub()
-                    pubsub.subscribe(f"lila:sse:{self.name}")
-                    while not is_shutting_down():
+                    pubsub.subscribe(topic)
+                    while not is_shutting_down() and channel() is not None:
                         raw = pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
                         if not raw or raw.get("type") != "message":
                             continue
                         message = orjson_loads(raw["data"])
-                        if message.get("origin") == me or self._loop is None:
+                        loop = loop_of()
+                        if message.get("origin") == me or loop is None:
                             continue
-                        self._loop.call_soon_threadsafe(self._deliver, message)
+                        loop.call_soon_threadsafe(deliver, message)
                 except Exception:
                     time.sleep(2)
                 finally:

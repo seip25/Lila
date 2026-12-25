@@ -66,6 +66,7 @@ def run(
     access_log: Optional[bool] = typer.Option(None, "--access-log/--no-access-log", help="Print HTTP access logs (default: off when DEBUG=False)."),
     log_level: str = typer.Option("", "--log-level", help="Server log level: debug|info|warning|error|critical (default: warning when DEBUG=False)."),
     graceful_timeout: Optional[int] = typer.Option(None, "--graceful-timeout", help="Seconds to wait for open connections (SSE/WS) on shutdown (default: 5 or LILA_GRACEFUL_TIMEOUT)."),
+    preload: Optional[bool] = typer.Option(None, "--preload/--no-preload", help="Linux, 2+ workers: load the app once and share its memory (default: on or LILA_PRELOAD)."),
 ):
     """Run the production server (no reload)."""
     from lila.core.config import (
@@ -125,18 +126,18 @@ def run(
         Granian("lila.core.granian_entry:app", **options).serve()
         return
 
-    import uvicorn
+    from lila.core.prefork import run_server
     from lila.core.sse import signal_shutdown
 
     shutdown_timeout = server_graceful_timeout(graceful_timeout if isinstance(graceful_timeout, int) else None)
     typer.secho(f"🚀 Lila v{__import__('lila').__version__} on http://{bind_host}:{bind_port} ({workers} worker(s))", fg=typer.colors.CYAN)
     try:
-        uvicorn.run(
+        run_server(
             "main:app",
             host=bind_host,
             port=bind_port,
-            reload=False,
             workers=workers,
+            preload=preload if isinstance(preload, bool) else None,
             proxy_headers=proxy_headers,
             forwarded_allow_ips=forwarded_allow_ips,
             access_log=use_access_log,

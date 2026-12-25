@@ -38,6 +38,8 @@ FRAMEWORK_SCHEMA = [
     ("CACHE_MAX_ITEMS",      "int",  10000),
     ("CACHE_DEFAULT_TTL",    "int",  300),
     ("MODEL_CACHE_TTL",      "int",  5),
+    ("DB_INLINE_READ_MS",    "int",  15),
+    ("LILA_PRELOAD",         "bool", True),
     ("REDIS_HOST",           "str",  "127.0.0.1"),
     ("REDIS_PORT",           "int",  6379),
     ("REDIS_PASSWORD",       "str",  ""),

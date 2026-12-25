@@ -22,6 +22,10 @@ from lila.core.logger import Logger
 # cancelled caller cannot leave waiters hanging forever).
 _PENDING_QUERIES: Dict[str, "asyncio.Task"] = {}
 
+# Table prefix -> number of writes. A read that started before a write must not
+# be shared with later callers nor stored in the cache (it may be old).
+_WRITES: Dict[str, int] = {}
+
 
 def _cacheable(value: Any) -> bool:
     return isinstance(value, (dict, list, str, int, float, bool))
@@ -41,7 +45,13 @@ def _detached(value: Any) -> Any:
     return value
 
 
-async def run_deduplicated(cache_key: Optional[str], fetch_coro: Callable[[], Any]) -> Any:
+def _model_cache_ttl() -> int:
+    """Seconds a model read stays cached; ``MODEL_CACHE_TTL=0`` turns it off."""
+    value = ENV_CONFIG.get("MODEL_CACHE_TTL", 5)
+    return max(0, int(5 if value is None or value == "" else value))
+
+
+async def run_deduplicated(cache_key: Optional[str], fetch_coro: Callable[[], Any], prefix: str = "") -> Any:
     """Runs an async fetch with single-flight deduplication and short TTL caching.
 
     Cancellation-safe: if one caller disconnects, the shared task keeps running
@@ -50,28 +60,30 @@ async def run_deduplicated(cache_key: Optional[str], fetch_coro: Callable[[], An
     if not cache_key:
         return await fetch_coro()
 
-    cached_res = await Cache.get_async(cache_key)
-    if cached_res is not None:
-        return _detached(cached_res)
+    ttl = _model_cache_ttl()
+    if ttl > 0:
+        cached_res = await Cache.get_async(cache_key)
+        if cached_res is not None:
+            return _detached(cached_res)
 
-    existing = _PENDING_QUERIES.get(cache_key)
+    writes = _WRITES.get(prefix, 0)
+    pending_key = f"{writes}|{cache_key}"
+    existing = _PENDING_QUERIES.get(pending_key)
     if existing is not None and not existing.done():
         return _detached(await asyncio.shield(existing))
 
-    ttl = max(1, int(ENV_CONFIG.get("MODEL_CACHE_TTL", 5) or 5))
-
     async def _runner():
         res = await fetch_coro()
-        if _cacheable(res):
+        if ttl > 0 and _cacheable(res) and _WRITES.get(prefix, 0) == writes:
             await Cache.set_async(cache_key, res, ttl=ttl)
         return res
 
     task = asyncio.get_running_loop().create_task(_runner())
-    _PENDING_QUERIES[cache_key] = task
+    _PENDING_QUERIES[pending_key] = task
 
     def _cleanup_pending(t: asyncio.Task) -> None:
-        if _PENDING_QUERIES.get(cache_key) is t:
-            _PENDING_QUERIES.pop(cache_key, None)
+        if _PENDING_QUERIES.get(pending_key) is t:
+            _PENDING_QUERIES.pop(pending_key, None)
         if not t.cancelled():
             t.exception()
 
@@ -191,11 +203,15 @@ class BaseModel(Base):
 
     @classmethod
     async def invalidate_cache_async(cls) -> None:
-        await Cache.delete_async(f"{cls._cache_prefix()}:*")
+        prefix = cls._cache_prefix()
+        _WRITES[prefix] = _WRITES.get(prefix, 0) + 1
+        await Cache.delete_async(f"{prefix}:*")
 
     @classmethod
     def invalidate_cache(cls) -> None:
-        Cache.delete(f"{cls._cache_prefix()}:*")
+        prefix = cls._cache_prefix()
+        _WRITES[prefix] = _WRITES.get(prefix, 0) + 1
+        Cache.delete(f"{prefix}:*")
 
     @classmethod
     def _column(cls, name: str):
@@ -413,11 +429,9 @@ class BaseModel(Base):
 
         async def _fetch():
             stmt = cls._read_stmt(target_select, filters, order_by, desc, search, search_fields).offset(offset).limit(limit)
-            async with conn.get_session() as session:
-                result = await session.execute(stmt)
-                return [dict(row) for row in result.mappings().all()]
+            return await conn.read_async(stmt)
 
-        return await run_deduplicated(cache_key, _fetch)
+        return await run_deduplicated(cache_key, _fetch, cls._cache_prefix())
 
     @classmethod
     async def first_async(
@@ -452,9 +466,7 @@ class BaseModel(Base):
             stmt = stmt.where(getattr(cls, cls._active_field) == 1)
         for clause in cls._filter_clauses(filters):
             stmt = stmt.where(clause)
-        async with conn.get_session() as session:
-            result = await session.execute(stmt)
-            return result.first() is not None
+        return bool(await conn.read_async(stmt))
 
     @classmethod
     async def paginate_async(
@@ -546,9 +558,7 @@ class BaseModel(Base):
             stmt = stmt.where(order_col < cursor_val if desc else order_col > cursor_val)
         stmt = stmt.limit(safe_limit + 1)
 
-        async with conn.get_session() as session:
-            result = await session.execute(stmt)
-            rows = [dict(r) for r in result.mappings().all()]
+        rows = await conn.read_async(stmt)
 
         has_next = len(rows) > safe_limit
         items = rows[:safe_limit]
@@ -578,12 +588,10 @@ class BaseModel(Base):
         async def _fetch():
             pk_col = getattr(cls, cls._primary_key)
             stmt = cls._read_stmt(target_select, include_deleted=include_deleted).where(pk_col == id_val).limit(1)
-            async with conn.get_session() as session:
-                result = await session.execute(stmt)
-                row = result.mappings().first()
-                return dict(row) if row else None
+            rows = await conn.read_async(stmt)
+            return rows[0] if rows else None
 
-        return await run_deduplicated(cache_key, _fetch)
+        return await run_deduplicated(cache_key, _fetch, cls._cache_prefix())
 
     @classmethod
     async def insert_async(cls, instance: Optional[Any] = None, **values) -> Dict[str, Any]:
@@ -723,18 +731,17 @@ class BaseModel(Base):
     @classmethod
     async def count_async(cls, search: Optional[str] = None, search_fields: Optional[List[str]] = None, **filters) -> int:
         conn = cls.get_connection()
-        async with conn.get_session() as session:
-            pk_col = getattr(cls, cls._primary_key)
-            stmt = select(func.count(pk_col))
-            if cls._delete_logic and hasattr(cls, cls._active_field) and not cls._has_active_filter(filters):
-                stmt = stmt.where(getattr(cls, cls._active_field) == 1)
-            for clause in cls._filter_clauses(filters):
-                stmt = stmt.where(clause)
-            search_clause = cls._search_clause(search, search_fields)
-            if search_clause is not None:
-                stmt = stmt.where(search_clause)
-            result = await session.execute(stmt)
-            return result.scalar() or 0
+        pk_col = getattr(cls, cls._primary_key)
+        stmt = select(func.count(pk_col).label("total"))
+        if cls._delete_logic and hasattr(cls, cls._active_field) and not cls._has_active_filter(filters):
+            stmt = stmt.where(getattr(cls, cls._active_field) == 1)
+        for clause in cls._filter_clauses(filters):
+            stmt = stmt.where(clause)
+        search_clause = cls._search_clause(search, search_fields)
+        if search_clause is not None:
+            stmt = stmt.where(search_clause)
+        rows = await conn.read_async(stmt)
+        return rows[0]["total"] or 0
 
     # ──────────────────────────────────────────────────────────────────────────
     # Sync compatibility helpers

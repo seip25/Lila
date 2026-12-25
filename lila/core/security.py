@@ -11,6 +11,7 @@ import os
 import posixpath
 import re
 from html.parser import HTMLParser
+from functools import lru_cache
 from typing import Any, Iterable, Optional, Set
 
 
@@ -108,7 +109,7 @@ class _SafeHTMLSanitizer(HTMLParser):
 
 # ─── Proxy-aware Client IP extraction (Nginx / Cloudflare / Desktop) ─────────
 
-def _parse_trusted_proxies(raw: Optional[str] = None) -> tuple[bool, list[Any]]:
+def _parse_trusted_proxies(raw: Optional[str] = None) -> tuple[bool, tuple]:
     """Parses comma-separated trusted proxy IPs / CIDRs (or '*').
 
     Defaults to loopback (127.0.0.1, ::1) so standard Nginx-on-same-host setups
@@ -124,11 +125,16 @@ def _parse_trusted_proxies(raw: Optional[str] = None) -> tuple[bool, list[Any]]:
                 raw = ENV_CONFIG.get("TRUSTED_PROXIES") or ENV_CONFIG.get("LILA_FORWARDED_ALLOW_IPS")
             except Exception:
                 raw = None
-    spec = str(raw if raw is not None else "127.0.0.1,::1").strip()
+    return _parse_proxy_spec(str(raw if raw is not None else "127.0.0.1,::1").strip())
+
+
+@lru_cache(maxsize=32)
+def _parse_proxy_spec(spec: str) -> tuple[bool, tuple]:
+    """Runs on every request: the same text is parsed only once."""
     if not spec or spec.lower() in ("none", "false", "0", "off"):
-        return False, []
+        return False, ()
     if spec == "*":
-        return True, []
+        return True, ()
     entries: list[Any] = []
     for part in spec.split(","):
         token = part.strip()
@@ -145,7 +151,7 @@ def _parse_trusted_proxies(raw: Optional[str] = None) -> tuple[bool, list[Any]]:
                 entries.append(ipaddress.ip_address(token))
         except ValueError:
             entries.append(token)
-    return False, entries
+    return False, tuple(entries)
 
 
 def _is_trusted_ip(ip_str: str, trust_all: bool, entries: Iterable[Any]) -> bool:

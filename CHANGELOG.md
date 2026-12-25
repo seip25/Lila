@@ -11,13 +11,24 @@ All notable changes to Lila Framework. The format follows
 - **`CACHE_DRIVER=auto`, the new default**: `memory` with one worker and in desktop apps (no change), `mmap` with two or more. Projects with `CACHE_DRIVER="memory"` in `.env` keep it: change it to `auto` to share the cache between workers.
 - **`BaseModel.update_if_async(id, expected, values)`**: atomic compare-and-set.
 - **`TwoFactor.use_backup_code_async(row, code)`**: verifies and spends a recovery code in one step.
+- **`Database.read_async(stmt, params)`**: runs a SELECT and returns dicts, with the same fast path as the models.
+- **Workers that share memory (`lila run -w 2`, Linux)**: the app is loaded once and the workers are forked from it. Two workers of a small project went from 184 to 104 MB of real memory (PSS). Turn it off with `--no-preload` or `LILA_PRELOAD=False`; it is skipped by itself when the app starts threads while it is imported. Projects that start with `python main.py` keep the old start until they replace `uvicorn.run(..., workers=workers)` with `lila.core.prefork.run_server(...)`.
 
 ### Changed
 
 - **`CACHE_DRIVER=sqlite`**: async reads and writes that arrive together travel in one batch and one transaction. In a benchmark with 2 workers, requests with a rate limit went from about 4,000 to 12,000-13,000 per second and their p99 from 740 ms to 8-32 ms.
 
+- **SQLite model reads**: short reads run in the event loop instead of crossing to an `aiosqlite` thread, where the threads fought for the GIL. With 30 connections and queries that are not cached: 340 to 2,240 requests per second with one worker, 1,130 to 3,470 with two. A read longer than `DB_INLINE_READ_MS` (15) moves to a thread.
+- **Memory cache**: expired entries are dropped once per second, not only when the cache is full.
+- **Desktop**: the window opens sooner (0.91 to 0.66 s in a test on Windows): it no longer polls the port, and the window library loads while the server starts.
+
 ### Fixed
 
+- **Desktop shutdown**: closing the window ended the process before `on_shutdown` ran and the database was closed. This applies to `lila desktop dev` and to new builds. The app can also be opened again as soon as it has closed its database; before the process ended, a new start was ignored.
+- **Model cache**: a read that started before a write could store its old result after it, and the next reads got it for up to `MODEL_CACHE_TTL` seconds.
+- **`MODEL_CACHE_TTL=0`** turns the model cache off; it was treated as 5.
+- **SSE `Channel`**: channels created per user or per order (`Channel(f"user:{id}")`) stayed in memory for ever, with one thread each when Redis was used. The last 1,000 with `history` are kept for clients that reconnect.
+- **`lila.__version__`** matches the package version.
 - **2FA recovery codes (admin and `lila auth`)**: parallel requests could use the same code several times, and codes already spent could become valid again when two different ones were used at once. Projects created with an earlier `lila auth` have their own copy of the route: in `app/routes/web/auth/login.py` replace `TwoFactor.verify_backup_code(...)` and the `User.update_async(...)` that follows with `valid = await TwoFactor.use_backup_code_async(user, code)`.
 - **SQLite files opened by several workers at once** (cache, tasks and tokens, desktop reports): the first start could fail with `database is locked`, because SQLite does not wait while it switches a new file to WAL.
 - **Model cache with several workers**: a write in one worker is visible in the others at once with `auto`/`mmap`; before, they could answer with old data for up to `MODEL_CACHE_TTL` seconds.

@@ -119,6 +119,7 @@ class Cache:
     _driver: str = "memory"
     _configured: bool = False
     _options: dict = {}
+    _swept_at: float = 0.0  # last time the expired entries were dropped
     _DATA: "_SizedLRU" = _SizedLRU()
     _MAX_ITEMS: int = 10000
     _MAX_BYTES: int = 64 * 1024 * 1024
@@ -769,20 +770,22 @@ class Cache:
 
     @classmethod
     def _memory_make_room(cls, now: float, incoming: int = 0) -> None:
-        """Evicts entries when the LRU is full (caller holds the lock).
+        """Evicts entries (caller holds the lock).
 
-        Expired entries go first, then the oldest *non-session* entries, so a
+        Expired entries are dropped at most once per second, also when there is
+        room: otherwise reads cached for 5 seconds stayed in memory until the
+        LRU was full. When it is full the oldest *non-session* entries go, so a
         burst of route/model cache writes never logs users out. Sessions are
         evicted only when nothing else is left.
         """
+        if not 0 <= now - cls._swept_at < 1.0:
+            cls._swept_at = now
+            for k in [k for k, (_, exp) in cls._DATA.items() if exp <= now]:
+                cls._DATA.pop(k, None)
+
         def full() -> bool:
             return len(cls._DATA) >= cls._MAX_ITEMS or cls._DATA.total_bytes + incoming > cls._MAX_BYTES
 
-        if not full():
-            return
-        expired = [k for k, (_, exp) in cls._DATA.items() if exp <= now]
-        for k in expired:
-            cls._DATA.pop(k, None)
         if not full():
             return
         need_items = len(cls._DATA) - cls._MAX_ITEMS + 1

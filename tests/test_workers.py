@@ -164,5 +164,125 @@ class TwoWorkersTests(unittest.TestCase):
                 self.assertEqual(sorted(body["names"]), sorted(names))
 
 
+PRELOAD_MAIN = '''
+import asyncio, os, threading, time
+from lila.core.app import App
+from lila.core.database import Database
+from lila.core.routing import Router
+
+IMPORTED_BY = os.getpid()
+db = Database(config={"type": "sqlite", "database": "pre", "is_async": True})
+try:
+    asyncio.get_running_loop()  # uvicorn imports the app of a separate worker inside its loop
+except RuntimeError:
+    db.query("CREATE TABLE IF NOT EXISTS t (id INTEGER)")  # connections opened at import time
+    db.query("SELECT count(*) AS n FROM t", return_row=True)
+if os.environ.get("IMPORT_THREAD"):
+    threading.Thread(target=time.sleep, args=(600,), daemon=True).start()
+if os.environ.get("BROKEN"):
+    raise RuntimeError("broken app")
+
+async def boot():
+    await db.query_async("CREATE TABLE IF NOT EXISTS t (id INTEGER)")
+    if os.environ.get("BROKEN_START"):
+        raise RuntimeError("broken start")
+
+router = Router()
+
+@router.get("/pid")
+async def pid(request):
+    await db.query_async("INSERT INTO t VALUES (1)")
+    row = await db.query_async("SELECT count(*) AS n FROM t", return_row=True)
+    return {"pid": os.getpid(), "imported_by": IMPORTED_BY, "rows": row["n"]}
+
+app = App(routes=[router], debug=False, on_startup=[boot])
+'''
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "workers are forked on Linux only")
+class PreloadTests(unittest.TestCase):
+    def start(self, *args, **extra):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        with open(os.path.join(folder, "main.py"), "w", encoding="utf-8") as fh:
+            fh.write(PRELOAD_MAIN)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.port = sock.getsockname()[1]
+        env = {k: v for k, v in os.environ.items() if k not in ("CACHE_DRIVER", "WORKERS", "LILA_WORKERS")}
+        env.update(PYTHONPATH=ROOT, SECRET_KEY="0123456789abcdef0123456789abcdef", DEBUG="False",
+                   CACHE_MMAP_PATH=os.path.join(folder, "cache.mmap"), **extra)
+        self.log = open(os.path.join(folder, "log"), "w+", encoding="utf-8")
+        self.addCleanup(self.log.close)
+        server = subprocess.Popen(
+            [sys.executable, "-c", "from lila.cli.main import app; app()", "run", "-w", "2", "--port", str(self.port), *args],
+            cwd=folder, env=env, stdout=self.log, stderr=subprocess.STDOUT)
+        self.addCleanup(lambda: server.poll() is None and (server.kill(), server.wait()))
+        return server
+
+    def pid(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/pid", timeout=5) as response:
+            return json.load(response)
+
+    def until(self, check, what, seconds=20):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                value = check()
+                if value:
+                    return value
+            except OSError:
+                pass
+            time.sleep(0.05)
+        self.log.seek(0)
+        self.fail(f"{what}: {self.log.read()}")
+
+    def pids(self, count=40):
+        return {self.pid()["pid"] for _ in range(count)}
+
+    def test_workers_share_the_import_and_dead_ones_are_replaced(self):
+        server = self.start()
+        first = self.until(self.pid, "no answer")
+        self.assertEqual(first["imported_by"], server.pid)
+        self.assertNotEqual(first["pid"], server.pid)
+        both = self.until(lambda: len(p := self.pids()) == 2 and p, "only one worker answers")
+        os.kill(min(both), signal.SIGKILL)
+        self.until(lambda: len(p := self.pids()) == 2 and min(both) not in p, "the worker was not replaced")
+        alive = self.pids()
+        server.send_signal(signal.SIGTERM)
+        self.assertEqual(server.wait(15), 0)
+        for pid in alive:
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
+    def test_workers_end_when_the_parent_is_killed(self):
+        server = self.start()
+        self.until(self.pid, "no answer")
+        server.kill()
+        server.wait()
+
+        def closed():
+            try:
+                self.pid()
+            except OSError:
+                return True
+
+        self.until(closed, "orphan workers keep the port")
+
+    def test_failed_starts_are_reported_to_the_service_manager(self):
+        for flag in ("BROKEN", "BROKEN_START"):
+            with self.subTest(flag):
+                self.assertNotEqual(self.start(**{flag: "1"}).wait(20), 0)
+
+    def test_falls_back_to_separate_imports(self):
+        for args, extra in ((("--no-preload",), {}), ((), {"LILA_PRELOAD": "False"}), ((), {"IMPORT_THREAD": "1"})):
+            with self.subTest(args=args, extra=extra):
+                server = self.start(*args, **extra)
+                answer = self.until(self.pid, "no answer")
+                self.assertEqual(answer["imported_by"], answer["pid"])
+                server.send_signal(signal.SIGTERM)
+                server.wait(15)
+
+
 if __name__ == "__main__":
     unittest.main()
