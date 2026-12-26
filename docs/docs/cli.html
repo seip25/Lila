@@ -201,7 +201,8 @@ lila run --access-log --log-level info --graceful-timeout 5
 lila run -w 2 --no-preload   # separate processes instead of shared memory (Linux)
 
 # Health check and route introspection
-lila doctor
+lila doctor                  # Windows: --fix repairs PATH and permissions, --desktop checks the build tools
+python -m lila doctor --fix  # when the terminal does not find `lila`
 lila routes</code></pre>
                 </div>
             </div>

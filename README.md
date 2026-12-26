@@ -377,10 +377,11 @@ Jinja): `Button`, `Form` + `Input`/`Select`/`Textarea`/`Checkbox`/`SubmitButton`
 pip install "lila-framework[desktop]"
 lila desktop dev
 lila desktop build --name MyApp --onefile --windowed
-lila desktop build --installer auto     # + dist/MyApp.dmg (macOS) or dist/MyApp.msi (Windows, WiX)
+lila desktop build --installer auto     # + dist/MyApp.dmg (macOS) or dist/MyApp.msi (Windows, WiX, no administrator)
+lila desktop build --installer msix     # dist/MyApp.msix for the Microsoft Store
 ```
 
-> **Desktop install permissions:** If `pip install "lila-framework[desktop]"` fails with a write/permission error, run your terminal as **Administrator** on Windows (or install inside a writable project `venv`), because desktop packaging/runtime writes to system/user paths (`AppData` on Windows, home data folders on macOS/Linux).
+> **Windows permissions:** work inside a project environment (`python -m venv .venv`) and never in a terminal opened as administrator: it leaves files that `pip` cannot read later. If something is already wrong, `python -m lila doctor --fix` finds it and repairs it.
 
 One codebase, two targets. Keep web-only features out of the desktop build:
 
@@ -471,7 +472,7 @@ OTEL_ENABLED=true          # OpenTelemetry spans: GET /items/{id}, SQL, tasks
 | `lila init` | Interactive project wizard without overwriting existing files (`--yes` for defaults). |
 | `lila dev` | Uvicorn reload + Jinja/static SSE auto-reload (reads `.env` HOST/PORT). |
 | `lila run -w 2` | Production server (`DEBUG=False` silences access logs unless `--access-log` / `--log-level` is passed; `--graceful-timeout` sets `LILA_GRACEFUL_TIMEOUT`); recommends `CACHE_DRIVER=sqlite` or `redis` when `-w > 1`. |
-| `lila doctor` | Health check: Python, `.env`, SECRET_KEY, DB, templates, public/. |
+| `lila doctor [--fix] [--desktop]` | Health check: Python, `.env`, SECRET_KEY, DB, templates, public/. On Windows also PATH and permissions (`python -m lila doctor --fix` if `lila` is not found). |
 | `lila routes` | List every route registered in `main:app`. |
 | `lila auth` | Interactive Auth 2.0 + Google Authenticator 2FA scaffold (Jinja/React, `--yes` non-interactive). |
 | `lila admin` | Interactive Admin 2.0 setup (Google Auth 2FA on by default) + safe route linking. |
@@ -493,7 +494,7 @@ OTEL_ENABLED=true          # OpenTelemetry spans: GET /items/{id}, SQL, tasks
 | `lila i18n check` | Translation keys missing per language. |
 | `sudo "$(which lila)" deploy setup` | Interactive Linux install: `.env` for production, systemd, Nginx, Certbot HTTPS. |
 | `lila backup` | Interactive online, zero-downtime SQLite backup with gzip & retention (`--yes`). |
-| `lila desktop dev/build` | Interactive desktop wizard + clean `.lila/build/` packaging (auto-prunes scratch files unless `--keep-build`, `--installer dmg\|msi`, signing, updates, reports, LAN). |
+| `lila desktop dev/build` | Interactive desktop wizard + clean `.lila/build/` packaging (auto-prunes scratch files unless `--keep-build`, `--installer dmg\|msi\|msix`, signing, updates, reports, LAN). |
 | `lila desktop clean` | Remove `.lila/build/` and any legacy root build/`.spec` artifacts (`--dist` to include `dist/`). |
 | `lila desktop routes` | Which routes ship in the desktop app + web-only suggestions. |
 | `lila react init/dev/build/types/status` | Interactive React + Vite (TS/JS): scaffold, HMR dev server, production build, TS types from models. |

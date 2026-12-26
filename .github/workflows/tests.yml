@@ -65,7 +65,7 @@ jobs:
         run: python -m pip install ".[dev]"
       - name: Cache, workers and desktop tests
         working-directory: tests
-        run: python -m unittest -v test_shared_cache test_sqlite_cache test_cache test_workers test_two_factor test_backup_codes test_desktop test_desktop_guard test_desktop_menu test_desktop_reports
+        run: python -m unittest -v test_shared_cache test_sqlite_cache test_cache test_workers test_two_factor test_backup_codes test_desktop test_desktop_guard test_desktop_menu test_desktop_reports test_windows_desktop
 
   react:
     # New project -> React (TypeScript and JavaScript) -> React auth -> typecheck,

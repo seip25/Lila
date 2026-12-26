@@ -610,7 +610,10 @@ return render(
   `DEBUG` from `.env`; reload with `DEBUG=True`; other options go to Uvicorn).
   `lila dev` forces development mode and enables Jinja auto-reload plus an SSE
   watcher for templates/static/locales (works without `watchfiles`).
-- `lila doctor`, `lila routes` — health and route introspection.
+- `lila doctor`, `lila routes` — health and route introspection. On Windows `doctor` also
+  checks PATH, permissions, files that pip left as administrator, the PowerShell policy and OneDrive
+  (`lila/cli/windows_check.py`); `--fix` repairs without an administrator, `--desktop` adds WebView2, WiX
+  and the Windows SDK. `python -m lila ...` is the same command when `lila` is not in PATH.
 - `lila auth [--views all|login,register,password,dashboard,profile] [--react] [--yes]` —
   generates only the chosen views (login always); the rest has no route, file or link, and
   without `register` OAuth only accepts existing users. `lila auth user --email X
@@ -662,9 +665,15 @@ return render(
   `--update-url https://…/latest.json` (or `DESKTOP_UPDATE_URL`) and
   `lila desktop release --version X --base-url https://…` (SHA-256 manifest,
   platforms merged). Updates are https-only and checksum-verified.
-- `lila desktop build --installer auto|dmg|msi [--version --publisher --bundle-id]`
+- `lila desktop build --installer auto|dmg|msi|msix [--version --publisher --bundle-id]`
   — `.dmg` via hdiutil (macOS only), `.msi` via WiX v4+ (`wix` CLI, Windows
-  only; the `.wxs` is kept in `build/installer/`). Icons: `--icon` or
+  only; the `.wxs` is kept in `.lila/build/installer/`). The `.msi` installs for the current
+  user without an administrator (`--scope user`, the default) or in Program Files (`--scope machine`,
+  `DESKTOP_INSTALL_SCOPE`); Windows does not replace one with the other, so keep the scope of an app
+  that is already distributed. `msix` is the package for the Microsoft Store (`makeappx` of the
+  Windows SDK, `--onedir`, version 1.0.0 or more, no in-app updates) with the identity of Partner
+  Center: `--store-identity`/`DESKTOP_STORE_IDENTITY`, `--store-publisher`/`DESKTOP_STORE_PUBLISHER`
+  (`CN=...`), publisher name from `--publisher`/`AUTHOR_DEFAULT`. Icons: `--icon` or
   `public/icon.*`, `public/favicon.ico`, Lila logo; PNG → ICO/ICNS with Pillow.
 - `lila desktop routes` — desktop/web route preview; `lila desktop dev/build
   --exclude PATTERN --auto-exclude --report-url URL --report-token TOK
@@ -674,10 +683,10 @@ return render(
 - `lila desktop dev/build` — bundles `main`, `app` (+ `app/locales`), Lila templates/assets;
   binds to `127.0.0.1`, enforces `LILA_DESKTOP_TOKEN`, enables auto-migrations in
   frozen builds, and stores data under the OS app-data directory when frozen.
-  If `pip install "lila-framework[desktop]"` hits a write error, run as
-  Administrator on Windows (or use a writable project `venv`), since desktop
-  runtime/packaging writes to `AppData` on Windows and user home data paths on
-  macOS/Linux.
+  On Windows the app checks WebView2 before opening the window (`lila.core.webview2`) and offers
+  the installer of Microsoft if it is missing (only run with a valid Microsoft signature).
+  If `pip install "lila-framework[desktop]"` hits a write error use a project `venv`, never a
+  terminal opened as administrator: it leaves files that later the user cannot read.
 
 ---
 

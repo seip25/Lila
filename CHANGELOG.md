@@ -3,31 +3,19 @@
 All notable changes to Lila Framework. The format follows
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [2.3.0] — 2026-12-25
 
 ### Added
 
+- **`lila doctor` finds the usual trouble of Windows**: `lila` is not in PATH, Python installed for all users, files that pip left when it ran as administrator ("Permission denied"), the PowerShell policy and projects inside OneDrive. `--fix` repairs what it can without an administrator, and `--desktop` checks WebView2, WiX and the Windows SDK. `python -m lila` works when the terminal does not find `lila`.
+- **`lila desktop build --installer msix`**: the package for the Microsoft Store, with the identity of Partner Center (`DESKTOP_STORE_IDENTITY`, `DESKTOP_STORE_PUBLISHER`) and the logos drawn from the icon. The Store signs it.
+- **WebView2 is checked when a desktop app opens**: if it is missing, the app offers to install it from Microsoft (before, the page was drawn by Internet Explorer).
 - **`lila deploy ssh`**: uploads the project to a Linux server and starts it. It asks for the server, domain and folder the first time and remembers them (`.lila/deploy.json`, no passwords). On the server it installs the requirements, copies the SQLite database, migrates, creates or restarts the systemd service, and takes care of Nginx (an existing site is kept, or updated with `--nginx update`) and the HTTPS certificate. If the new release does not answer, the earlier one comes back by itself. `.env`, databases and uploads never leave the server or get overwritten. Plain `lila deploy` offers it first.
 - **`lila deploy rollback`**: returns to the earlier release, or to another with `--to` (`--list` shows them).
 - **`<x-app-shell>`** (side menu that becomes a drawer on phones), **`<x-auth-card>`**, **`<x-page-header>`** and **`<x-icon name="home">`** / `{{ icon("home") }}`: 40 SVG icons that work offline and under the CSP. In React: `AppShell`, `PageHeader`, `Icon`, `TwoFactorSetup` and `RecoveryCodes`.
 - **`resources/html/components/user-shell.jinja`** (written by `lila auth`): the menu of the private pages. A link added there shows up on all of them.
 - Colors that follow the theme without `dark:` classes: `text-ink`, `text-dim`, `border-line`, `bg-soft` and `bg-surface`.
 - `window.LILA_TEXTS` changes the texts of tables and dialogs of `lila-client.js` (English, Spanish, Portuguese and Chinese included).
-
-### Changed
-
-- **New look for everything Lila generates**, the same in Jinja and React: sign-in, sign-up, profile, admin, CRUD, tables, toasts, start page, error pages and `/debug`. Plain titles instead of gradients, icons instead of emojis, visible keyboard focus, and tables that turn into cards on phones.
-- The admin panel is translated to the language of the visitor (it was only in English).
-- `Continue with Google/GitHub/Discord` appears only when its keys are in `.env`.
-
-### Upgrade notes
-
-- Projects keep their own copies of the pages. For the new look run `lila admin` again (it keeps a `.bak` of each file), `lila auth` for the user pages and `lila react ui --force` for the React kit. Without that the old pages keep working.
-
-## [2.3.0] — 2026-12-25
-
-### Added
-
 - **`Database.read_async(stmt, params)`**: runs a SELECT and returns dicts, with the same fast path as the models.
 - **Workers that share memory (`lila run -w 2`, Linux)**: the app is loaded once and the workers are forked from it. Two workers of a small project went from 184 to 104 MB of real memory (PSS). Turn it off with `--no-preload` or `LILA_PRELOAD=False`; it is skipped by itself when the app starts threads while it is imported.
 - **SSE and WebSocket between workers without Redis**: `Channel.publish` and `WebSocketHub.broadcast` reach the clients of every worker of the machine (Linux, macOS). Messages travel in 2 MB of shared memory and a Unix socket wakes the other workers: no threads and no polling. Before, a client only received what was published in its own worker.
@@ -41,6 +29,10 @@ All notable changes to Lila Framework. The format follows
 
 ### Changed
 
+- **The `.msi` installs without an administrator**, for the user who opens it, and so do its updates. `--scope machine` (or `DESKTOP_INSTALL_SCOPE=machine`) installs in Program Files as before.
+- **New look for everything Lila generates**, the same in Jinja and React: sign-in, sign-up, profile, admin, CRUD, tables, toasts, start page, error pages and `/debug`. Plain titles instead of gradients, icons instead of emojis, visible keyboard focus, and tables that turn into cards on phones.
+- The admin panel is translated to the language of the visitor (it was only in English).
+- `Continue with Google/GitHub/Discord` appears only when its keys are in `.env`.
 - **`lila run` uses about 8 MB less** (82 to 74 MB with one worker, Linux/macOS): it replaces itself with a process without the command line tools.
 - **`HTTPException`** with any status answers JSON to API clients and keeps its text on 403/404 (it was replaced by "Resource not found"). An uncaught `IntegrityError` answers 409 instead of 500.
 - **`lila crud`** writes shorter API files, without a `try/except` in every route. Duplicates answer 409 (it was 400).
@@ -59,6 +51,11 @@ All notable changes to Lila Framework. The format follows
 - **`MODEL_CACHE_TTL=0`** turns the model cache off; it was treated as 5.
 - **SSE `Channel`**: channels created per user or per order (`Channel(f"user:{id}")`) stayed in memory for ever, with one thread each when Redis was used. The last 1,000 with `history` are kept for clients that reconnect.
 - **`lila.__version__`** matches the package version, and `lila init` writes that version in `requirements.txt` (it was `>=2.2.0`, which does not have what a new project uses).
+
+### Upgrade notes
+
+- **Desktop apps already distributed as `.msi`**: keep `DESKTOP_INSTALL_SCOPE=machine` in `.env`. Windows does not replace an installation in Program Files with one of the user, and both would stay. The other option is to uninstall the earlier version first; the data is kept.
+- Projects keep their own copies of the pages. For the new look run `lila admin` again (it keeps a `.bak` of each file), `lila auth` for the user pages and `lila react ui --force` for the React kit. Without that the old pages keep working.
 
 ## [2.2.10] — 2026-12-24
 

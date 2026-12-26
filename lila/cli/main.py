@@ -316,10 +316,25 @@ app.add_typer(schedule_app, name="schedule", help="Scheduled jobs: list, run.")
 
 
 @app.command("doctor")
-def doctor():
-    """Check the project configuration, secret, database and templates."""
+def doctor(
+    fix: bool = typer.Option(False, "--fix", help="Repair what needs no administrator (Windows: adds `lila` to the PATH of your user)"),
+    desktop: bool = typer.Option(False, "--desktop", help="Windows: also check WebView2 and the tools for .msi and .msix"),
+):
+    """Check this computer (Windows) and the project: configuration, secret, database and templates.
+
+    If the terminal does not find `lila`: python -m lila doctor --fix
+    """
     import asyncio
     from lila.core.config import ConfigLoader, ENV_CONFIG, get_secret_key
+
+    if sys.platform == "win32":
+        import locale
+
+        from lila.cli.deploy_setup import read_env_file
+        from lila.cli.windows_check import report
+
+        language = read_env_file(".env").get("LANG_DEFAULT") or (locale.getlocale()[0] or "en")
+        report(fix=fix, lang="es" if language[:2].lower() == "es" or language.lower().startswith("spanish") else "en", desktop=desktop)
 
     if not os.path.exists("main.py") or not os.path.exists("app"):
         typer.secho("❌ Not a Lila project root (main.py/app missing).", fg=typer.colors.RED)

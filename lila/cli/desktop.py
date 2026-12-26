@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import secrets
 import typer
-from typing import Optional, Any, List
+from typing import Annotated, Optional, Any, List
 
 app = typer.Typer(help="Lila Desktop CLI - Run and bundle full-stack Python apps as native desktop applications.")
 
@@ -366,6 +366,9 @@ def dev(
     try:
         import webview
         has_webview = True
+        from lila.core import webview2
+        if sys.platform == "win32" and not webview2.installed_version():
+            typer.secho(f"⚠️ WebView2 is missing: the window would use the Internet Explorer engine. Install it: {webview2.DOWNLOAD_PAGE}", fg=typer.colors.YELLOW)
     except ImportError:
         pass
 
@@ -479,7 +482,10 @@ def build(
     react: Optional[bool] = typer.Option(None, "--react/--no-react", help="Run `lila react build` first (default: auto when vite.config.js exists)"),
     width: int = typer.Option(1200, "--width", help="Initial window width"),
     height: int = typer.Option(800, "--height", help="Initial window height"),
-    installer: str = typer.Option("none", "--installer", help="none | auto | dmg (macOS) | msi (Windows, WiX Toolset)"),
+    installer: str = typer.Option("none", "--installer", help="none | auto | dmg (macOS) | msi (Windows, WiX Toolset) | msix (Microsoft Store, Windows SDK)"),
+    scope: Annotated[Optional[str], typer.Option("--scope", help="Windows .msi: user (default, no administrator) | machine (Program Files, for everybody)")] = None,
+    store_identity: Annotated[Optional[str], typer.Option("--store-identity", help="Package/Identity/Name of Partner Center (default DESKTOP_STORE_IDENTITY)")] = None,
+    store_publisher: Annotated[Optional[str], typer.Option("--store-publisher", help="Package/Identity/Publisher of Partner Center, CN=... (default DESKTOP_STORE_PUBLISHER)")] = None,
     version: Optional[str] = typer.Option(None, "--version", help="App version (default: VERSION_PROJECT from .env)"),
     publisher: Optional[str] = typer.Option(None, "--publisher", help="Publisher/manufacturer shown by the installer"),
     bundle_id: Optional[str] = typer.Option(None, "--bundle-id", help="Reverse-DNS id, e.g. com.acme.invoices (macOS bundle id, MSI upgrade code seed)"),
@@ -508,6 +514,7 @@ def build(
 
     ``--installer auto`` also creates ``dist/<name>.dmg`` on macOS (hdiutil) or
     ``dist/<name>.msi`` on Windows (WiX Toolset: ``dotnet tool install --global wix``).
+    ``--installer msix`` creates the package for the Microsoft Store.
 
     Routes declared with ``desktop=False``, matched by ``DESKTOP_EXCLUDE`` or by
     ``--exclude`` are removed from the build (404, hidden from React links).
@@ -548,21 +555,28 @@ def build(
             ("auto", "Native OS installer (.msi on Windows, .dmg on macOS)"),
         ]
         if sys.platform == "win32":
-            installer_choices.append(("msi", "Windows MSI installer (WiX Toolset)"))
+            installer_choices[1] = ("msi", "Windows installer .msi (WiX Toolset)")
+            installer_choices.append(("msix", "Package for the Microsoft Store, .msix (Windows SDK)"))
         elif sys.platform == "darwin":
             installer_choices.append(("dmg", "macOS DMG disk image (hdiutil)"))
         installer = ask_choice("Output package", installer_choices, default=installer)
 
-        default_onefile = installer == "none"
-        pkg_mode = ask_choice(
-            "Bundle layout",
-            [
-                ("onefile", "Single self-contained executable (--onefile)"),
-                ("onedir", "Directory bundle (--onedir, faster startup & ideal for installers)"),
-            ],
-            default="onefile" if (onefile if onefile is not None else default_onefile) else "onedir",
-        )
-        onefile = pkg_mode == "onefile"
+        if installer == "msi" and scope is None:
+            scope = ask_choice("Install for", [
+                ("user", "Only the user who installs it: no administrator, also for updates"),
+                ("machine", "Everybody on the computer (Program Files): asks for an administrator"),
+            ], default=str(ENV_CONFIG.get("DESKTOP_INSTALL_SCOPE", "") or "user"))
+        if installer != "msix":
+            default_onefile = installer == "none"
+            pkg_mode = ask_choice(
+                "Bundle layout",
+                [
+                    ("onefile", "Single self-contained executable (--onefile)"),
+                    ("onedir", "Directory bundle (--onedir, faster startup & ideal for installers)"),
+                ],
+                default="onefile" if (onefile if onefile is not None else default_onefile) else "onedir",
+            )
+            onefile = pkg_mode == "onefile"
 
         if react is None:
             detected_react = is_react_project()
@@ -585,22 +599,49 @@ def build(
         installer = installers.default_installer() or "none"
         if installer == "none":
             typer.secho("ℹ️ No native installer for this OS (.dmg on macOS, .msi on Windows).", fg=typer.colors.YELLOW)
-    if installer not in ("none", "dmg", "msi"):
-        typer.secho("❌ --installer must be none, auto, dmg or msi.", fg=typer.colors.RED)
+    if installer not in ("none", "dmg", "msi", "msix"):
+        typer.secho("❌ --installer must be none, auto, dmg, msi or msix.", fg=typer.colors.RED)
         raise typer.Exit(code=1)
     if installer == "dmg" and sys.platform != "darwin":
         typer.secho("❌ .dmg images can only be built on macOS.", fg=typer.colors.RED)
         raise typer.Exit(code=1)
-    if installer == "msi" and sys.platform != "win32":
-        typer.secho("❌ .msi installers can only be built on Windows (WiX Toolset).", fg=typer.colors.RED)
+    if installer in ("msi", "msix") and sys.platform != "win32":
+        typer.secho(f"❌ .{installer} installers can only be built on Windows.", fg=typer.colors.RED)
         raise typer.Exit(code=1)
+    chosen_scope = scope or str(ENV_CONFIG.get("DESKTOP_INSTALL_SCOPE", "") or "")
+    scope = (chosen_scope or "user").lower()
+    if scope not in ("user", "machine"):
+        typer.secho("❌ --scope must be user or machine.", fg=typer.colors.RED)
+        raise typer.Exit(code=1)
+    if installer == "msi" and not chosen_scope:
+        typer.secho(
+            "ℹ️ The .msi installs for the current user, without an administrator. If your users already have this app in Program Files "
+            "(Lila 2.2 and earlier), build with --scope machine (or DESKTOP_INSTALL_SCOPE=machine): Windows does not replace one with the other.",
+            fg=typer.colors.YELLOW)
     if installer == "dmg" and not windowed:
         windowed = True  # hdiutil packs the .app bundle, which needs --windowed
     use_onefile = (installer == "none") if onefile is None else bool(onefile)
     app_version = version or str(ENV_CONFIG.get("VERSION_PROJECT", "1.0.0") or "1.0.0")
-    update_url = update_url or str(ENV_CONFIG.get("DESKTOP_UPDATE_URL", "") or "") or None
+    if installer == "msix":
+        # Checked before compiling, which takes minutes.
+        use_onefile, windowed = False, True
+        try:
+            installers.msix_version(app_version)
+        except ValueError as exc:
+            typer.secho(f"❌ {exc}", fg=typer.colors.RED)
+            raise typer.Exit(code=1)
+        if not installers.find_makeappx() or not importlib.util.find_spec("PIL"):
+            typer.secho("❌ .msix needs the Windows SDK (winget install Microsoft.WindowsSDK.10.0.26100) and Pillow (pip install pillow).", fg=typer.colors.RED)
+            raise typer.Exit(code=1)
+    # The Store delivers the updates of its own packages.
+    update_url = None if installer == "msix" else update_url or str(ENV_CONFIG.get("DESKTOP_UPDATE_URL", "") or "") or None
     if update_url and not update_url.startswith("https://"):
         typer.secho("❌ --update-url must use https.", fg=typer.colors.RED)
+        raise typer.Exit(code=1)
+    store_identity = store_identity or str(ENV_CONFIG.get("DESKTOP_STORE_IDENTITY", "") or "")
+    store_publisher = store_publisher or str(ENV_CONFIG.get("DESKTOP_STORE_PUBLISHER", "") or "")
+    if store_publisher and not store_publisher.upper().startswith("CN="):
+        typer.secho("❌ --store-publisher starts with CN=: copy it from Partner Center → Product identity.", fg=typer.colors.RED)
         raise typer.Exit(code=1)
     sign_identity = sign_identity or os.environ.get("MACOS_SIGN_IDENTITY") or None
     notary_profile = notary_profile or os.environ.get("MACOS_NOTARY_PROFILE") or None
@@ -723,6 +764,10 @@ def acquire_lock(app_name):
 _instance_lock = acquire_lock({app_name!r})
 if _instance_lock is None:
     sys.exit(0)
+
+from lila.core.webview2 import ensure as _ensure_webview2
+if not _ensure_webview2({app_name!r}.replace("_", " "), {app_lang!r}):
+    sys.exit(1)
 
 from lila.core.desktop_bridge import DesktopBridge
 
@@ -1031,7 +1076,12 @@ finally:
     elif installer == "msi":
         ok, detail = installers.build_msi(
             app_name, app_version, app_publisher, icon_path, app_id, use_onefile,
-            stage_dir=pyinstaller_dist, work_dir=os.path.join(build_root, "installer"),
+            stage_dir=pyinstaller_dist, work_dir=os.path.join(build_root, "installer"), scope=scope,
+        )
+    elif installer == "msix":
+        ok, detail = installers.build_msix(
+            app_name, app_version, store_identity or app_id, store_publisher or f"CN={app_name}", app_publisher, installers.find_icon(icon),
+            stage_dir=pyinstaller_dist, description=app_desc, language=app_lang,
         )
     else:
         _prune_scratch()
@@ -1045,10 +1095,19 @@ finally:
         _sign([installers.macos_sign_command(detail, sign_identity)], os.path.basename(detail))
         if notary_profile:
             _sign(installers.macos_notarize_commands(detail, notary_profile), f"{os.path.basename(detail)} (notarized + stapled)")
-    if installer == "msi" and (sign_cert or sign_thumbprint):
+    if installer in ("msi", "msix") and (sign_cert or sign_thumbprint):
         tool = installers.find_signtool() or "signtool"
         _sign([installers.windows_sign_command(detail, sign_cert, sign_thumbprint, signtool=tool)], os.path.basename(detail))
     _prune_scratch()
+    if installer == "msix":
+        typer.secho(f"💿 Package ready: {detail}", fg=typer.colors.GREEN)
+        if store_identity and store_publisher:
+            typer.echo("   Upload it in Partner Center → Packages. The Store signs it and delivers the updates.")
+        else:
+            typer.secho(
+                "⚠️ The identity is a placeholder. Reserve the name in https://partner.microsoft.com/dashboard and copy its Product identity to "
+                ".env: DESKTOP_STORE_IDENTITY, DESKTOP_STORE_PUBLISHER (and AUTHOR_DEFAULT as the publisher name).", fg=typer.colors.YELLOW)
+        return
     if not (sign_identity or sign_cert or sign_thumbprint):
         typer.secho("ℹ️ Unsigned installer: Gatekeeper/SmartScreen will warn users (see --sign-identity / --sign-cert).", fg=typer.colors.YELLOW)
     typer.secho(f"💿 Installer ready: {detail}", fg=typer.colors.GREEN)
