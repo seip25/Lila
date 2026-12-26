@@ -3,6 +3,25 @@
 All notable changes to Lila Framework. The format follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- **`<x-app-shell>`** (side menu that becomes a drawer on phones), **`<x-auth-card>`**, **`<x-page-header>`** and **`<x-icon name="home">`** / `{{ icon("home") }}`: 40 SVG icons that work offline and under the CSP. In React: `AppShell`, `PageHeader`, `Icon`, `TwoFactorSetup` and `RecoveryCodes`.
+- **`resources/html/components/user-shell.jinja`** (written by `lila auth`): the menu of the private pages. A link added there shows up on all of them.
+- Colors that follow the theme without `dark:` classes: `text-ink`, `text-dim`, `border-line`, `bg-soft` and `bg-surface`.
+- `window.LILA_TEXTS` changes the texts of tables and dialogs of `lila-client.js` (English, Spanish, Portuguese and Chinese included).
+
+### Changed
+
+- **New look for everything Lila generates**, the same in Jinja and React: sign-in, sign-up, profile, admin, CRUD, tables, toasts, start page, error pages and `/debug`. Plain titles instead of gradients, icons instead of emojis, visible keyboard focus, and tables that turn into cards on phones.
+- The admin panel is translated to the language of the visitor (it was only in English).
+- `Continue with Google/GitHub/Discord` appears only when its keys are in `.env`.
+
+### Upgrade notes
+
+- Projects keep their own copies of the pages. For the new look run `lila admin` again (it keeps a `.bak` of each file), `lila auth` for the user pages and `lila react ui --force` for the React kit. Without that the old pages keep working.
+
 ## [2.3.0] — 2026-12-25
 
 ### Added

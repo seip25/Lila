@@ -2,6 +2,7 @@
 import type { ReactNode } from "react";
 import { useT } from "@lila";
 import { ThemeToggle, Toaster } from "./ui";
+import { siteName } from "./ui/AppShell";
 
 export interface Provider {
   key: string;
@@ -21,18 +22,22 @@ export function nextUrl(fallback: string): string {
   return next.startsWith("/") && !next.startsWith("//") ? next : fallback;
 }
 
-export function AuthCard({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
+export function AuthCard({ title, subtitle, footer, children }: { title: string; subtitle?: string; footer?: ReactNode; children: ReactNode }) {
   return (
-    <main className="relative flex min-h-screen flex-col items-center justify-center px-4 py-12">
+    <main className="relative flex min-h-screen flex-col items-center justify-center px-4 py-10">
       <ThemeToggle className="absolute right-4 top-4" />
-      <div className="card w-full max-w-md p-8">
-        <div className="mb-6 flex flex-col items-center">
-          <img src="/img/lila-128.webp" alt="Lila" width={48} height={48} className="mb-2 rounded-2xl bg-white p-1 shadow-sm" />
-          <h1 className="bg-gradient-to-r from-lila-800 via-lila-700 to-lila-500 dark:from-[#e5c2ff] dark:via-lila-300 dark:to-indigo-400 bg-clip-text text-2xl font-black text-transparent">{title}</h1>
-          {subtitle && <p className="mt-1 text-xs text-muted-foreground">{subtitle}</p>}
+      <a href="/" className="mb-6 flex items-center gap-2.5 font-semibold text-ink">
+        <img src="/img/lila-128.webp" alt="" width={28} height={28} />
+        {siteName()}
+      </a>
+      <div className="card w-full max-w-sm p-6 sm:p-8">
+        <div className="mb-6">
+          <h1 className="text-xl font-bold tracking-tight text-ink text-balance">{title}</h1>
+          {subtitle && <p className="mt-1 text-sm text-dim text-pretty">{subtitle}</p>}
         </div>
         {children}
       </div>
+      {footer && <div className="mt-6 text-center text-sm text-dim">{footer}</div>}
       <Toaster />
     </main>
   );
@@ -43,19 +48,16 @@ export function OAuthButtons({ providers }: { providers: Provider[] }) {
   if (!providers.length) return null;
   return (
     <>
-      <div className="mb-6 flex flex-col gap-2.5">
+      <div className="flex flex-col gap-2.5">
         {providers.map((provider) => (
           // Full navigation: the OAuth flow leaves the app.
-          <a key={provider.key} href={provider.href} className="btn-light w-full">
+          <a key={provider.key} href={provider.href} className="btn btn-outline w-full">
             {t("continue_with", "Continue with")} {provider.name}
           </a>
         ))}
       </div>
-      <div className="relative my-6 flex items-center justify-center">
-        <div className="w-full border-t border-border" />
-        <span className="absolute bg-surface px-3 text-xs font-bold uppercase tracking-wider text-muted-foreground dark:bg-surface-dark">
-          {t("or_with_email", "Or with email")}
-        </span>
+      <div className="my-5 flex items-center gap-3 text-sm text-dim">
+        <span className="flex-1 border-t border-line" />{t("or", "or")}<span className="flex-1 border-t border-line" />
       </div>
     </>
   );

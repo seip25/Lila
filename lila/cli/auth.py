@@ -103,9 +103,12 @@ def _create_templates(views: Sequence[str] = tuple(ALL_VIEWS)):
     for folder, names in (
         ("auth", ("login", "two-factor", "register", "forgot-password", "change-password", "invalid-token")),
         ("authenticated", ("dashboard", "profile")),
+        ("components", ("user-shell",)),
     ):
         for name in names:
             if not is_included(name, views):
+                continue
+            if name == "user-shell" and not {"dashboard", "profile"} & set(views):
                 continue
             file_path = Path("resources/html") / folder / f"{name}.jinja"
             _write_with_backup(file_path, adapt_to_views(read_file(f"cli/auth/templates/{name}.jinja"), views))

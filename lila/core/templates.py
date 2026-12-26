@@ -25,6 +25,7 @@ from markupsafe import Markup
 from lila.core.config import ENV_CONFIG, get_base_path, get_data_path, is_debug
 from lila.core.request import Request
 from lila.core.responses import HTMLResponse
+from lila.core.icons import icon
 from lila.core.translate import Translate
 from lila.core.csrf import CSRF, CSRF_COOKIE_NAME, CSRF_MAX_AGE
 from lila.core.logger import Logger
@@ -321,6 +322,7 @@ def tailwind_css() -> str:
 jinja_env.globals["lila_version"] = __import__("lila").__version__
 jinja_env.globals["public"] = public
 jinja_env.globals["asset"] = asset
+jinja_env.globals["icon"] = icon
 jinja_env.globals["tailwind_css"] = tailwind_css
 
 
@@ -586,6 +588,7 @@ jinja_env.globals["ui"] = UI()  # replaced per render by a translated instance
 jinja_env.globals["datatable"] = datatable
 jinja_env.globals["carousel"] = carousel
 jinja_env.globals["oauth_buttons"] = _oauth_buttons_ctx
+jinja_env.globals["oauth_providers"] = OAuth.configured_providers
 jinja_env.globals["lang"] = lambda: str(ENV_CONFIG.get("LANG_DEFAULT", "en"))
 jinja_env.globals["translate"] = Translate.get_dict()
 jinja_env.globals["t"] = _t_ctx

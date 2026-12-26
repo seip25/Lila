@@ -26,9 +26,9 @@ from markupsafe import Markup
 esc = html.escape
 
 INPUT_CLASS = "input-lila w-full"
-LABEL_CLASS = "block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5"
-HELP_CLASS = "mt-1 text-xs text-slate-400"
-ERROR_CLASS = "mt-1 text-xs font-medium text-red-600 dark:text-red-400"
+LABEL_CLASS = "field-label mb-1.5"
+HELP_CLASS = "mt-1.5 text-xs text-dim"
+ERROR_CLASS = "mt-1.5 text-xs font-medium text-red-700 dark:text-red-400"
 
 
 def _attrs(values: Dict[str, Any]) -> str:
@@ -140,14 +140,14 @@ class UI:
         return Markup(f"<button{_attrs({'type': type, 'class': css, **attrs})}>{esc(_translate(text, self.trans))}</button>")
 
     def link(self, text: str, href: str, variant: Optional[str] = None, **attrs) -> Markup:
-        css = attrs.pop("class_", None) or (f"btn btn-{variant}" if variant else "text-lila-700 dark:text-lila-300 hover:underline")
+        css = attrs.pop("class_", None) or (f"btn btn-{variant}" if variant else "lila-link")
         return Markup(f"<a{_attrs({'href': href, 'class': css, **attrs})}>{esc(_translate(text, self.trans))}</a>")
 
     _ALERT = {
-        "success": "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200",
-        "error": "bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-800 dark:text-red-200",
-        "warning": "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-200",
-        "info": "bg-lila-50 dark:bg-lila-950/50 border-lila-200 dark:border-lila-300/25 text-lila-800 dark:text-lila-200",
+        "success": "bg-emerald-50 dark:bg-emerald-400/10 text-emerald-900 dark:text-emerald-200",
+        "error": "bg-red-50 dark:bg-red-400/10 text-red-900 dark:text-red-200",
+        "warning": "bg-amber-50 dark:bg-amber-400/10 text-amber-950 dark:text-amber-200",
+        "info": "bg-lila-50 dark:bg-lila-300/10 text-lila-900 dark:text-lila-200",
     }
 
     def alert(self, text: str, type: str = "info", dismissible: bool = False, **attrs) -> Markup:
@@ -155,34 +155,34 @@ class UI:
         close = '<button type="button" data-remove aria-label="Close" class="ml-3 opacity-60 hover:opacity-100">&times;</button>' if dismissible else ""
         role = "alert" if type in ("error", "warning") else "status"
         return Markup(
-            f'<div role="{role}"{_attrs({"class": f"flex items-start justify-between rounded-xl border px-4 py-3 text-sm {style}", "data-removable": dismissible, **attrs})}>'
+            f'<div role="{role}"{_attrs({"class": f"flex items-start justify-between gap-3 rounded-xl px-4 py-3 text-sm {style}", "data-removable": dismissible, **attrs})}>'
             f"<span>{esc(_translate(text, self.trans))}</span>{close}</div>"
         )
 
     _BADGE = {
-        "gray": "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200",
-        "lila": "bg-lila-100/80 text-lila-700 dark:bg-lila-300/15 dark:text-lila-300",
-        "primary": "bg-lila-100/80 text-lila-700 dark:bg-lila-300/15 dark:text-lila-300",
-        "blue": "bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300",
-        "green": "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300",
-        "red": "bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300",
-        "amber": "bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300",
+        "gray": "bg-soft text-dim",
+        "lila": "bg-lila-100 text-lila-800 dark:bg-lila-300/15 dark:text-lila-300",
+        "primary": "bg-lila-100 text-lila-800 dark:bg-lila-300/15 dark:text-lila-300",
+        "blue": "bg-blue-100 text-blue-800 dark:bg-blue-400/15 dark:text-blue-300",
+        "green": "bg-emerald-100 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300",
+        "red": "bg-red-100 text-red-800 dark:bg-red-400/15 dark:text-red-300",
+        "amber": "bg-amber-100 text-amber-900 dark:bg-amber-400/15 dark:text-amber-300",
     }
 
     def badge(self, text: str, color: str = "gray") -> Markup:
-        return Markup(f'<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold {self._BADGE.get(color, self._BADGE["gray"])}">{esc(_translate(text, self.trans))}</span>')
+        return Markup(f'<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap {self._BADGE.get(color, self._BADGE["gray"])}">{esc(_translate(text, self.trans))}</span>')
 
     def modal(self, id: str, title: str, body: Any = "", footer: Any = "") -> Markup:
         """``<dialog>`` opened with ``data-modal-target="#id"``, closed with ``data-close-modal``."""
         body_html = body if isinstance(body, Markup) else esc(str(body))
         footer_html = footer if isinstance(footer, Markup) else esc(str(footer))
         return Markup(
-            f'<dialog id="{esc(id)}" class="m-auto rounded-2xl p-0 bg-surface dark:bg-surface-dark border border-slate-200 dark:border-slate-800 shadow-xl max-w-lg w-full backdrop:bg-slate-950/40">'
-            f'<div class="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800">'
-            f'<h3 class="text-lg font-bold">{esc(_translate(title, self.trans))}</h3>'
-            f'<button type="button" data-close-modal aria-label="Close" class="text-slate-400 hover:text-slate-600 text-xl">&times;</button></div>'
-            f'<div class="px-6 py-4">{body_html}</div>'
-            + (f'<div class="px-6 py-4 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2">{footer_html}</div>' if footer else "")
+            f'<dialog id="{esc(id)}" class="m-auto rounded-2xl p-0 bg-surface text-ink border border-line shadow-xl max-w-lg w-[calc(100%-2rem)] backdrop:bg-black/50">'
+            f'<div class="flex items-center justify-between px-6 pt-5 pb-3">'
+            f'<h3 class="text-lg font-semibold">{esc(_translate(title, self.trans))}</h3>'
+            f'<button type="button" data-close-modal aria-label="Close" class="btn btn-ghost btn-icon text-dim -mr-2 text-xl">&times;</button></div>'
+            f'<div class="px-6 pb-6">{body_html}</div>'
+            + (f'<div class="px-6 py-4 border-t border-line flex justify-end gap-2">{footer_html}</div>' if footer else "")
             + "</dialog>"
         )
 
@@ -372,10 +372,10 @@ def render_pagination(page: Dict[str, Any], request: Any = None, param: str = "p
         items_q = [*base_items, (param, str(n))]
         return f"{path}?{urlencode(items_q, doseq=True)}"
 
-    base = "min-w-9 h-9 px-3 inline-flex items-center justify-center rounded-lg text-sm font-semibold border transition"
-    normal = f"{base} border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
-    active = f"{base} bg-lila-700 border-lila-700 text-white dark:bg-lila-300 dark:border-lila-300 dark:text-[#140a24]"
-    disabled = f"{base} border-slate-100 dark:border-slate-800 text-slate-300 dark:text-slate-600 pointer-events-none"
+    base = "min-w-9 h-9 px-3 inline-flex items-center justify-center rounded-lg text-sm font-medium transition-colors"
+    normal = f"{base} text-dim hover:bg-soft hover:text-ink"
+    active = f"{base} bg-lila-100 text-lila-800 dark:bg-lila-300/15 dark:text-lila-300"
+    disabled = f"{base} text-dim opacity-40 pointer-events-none"
 
     items = []
     prev_label = esc((trans or {}).get("previous", "Previous") if trans and "previous" in trans else "Previous")
@@ -388,7 +388,7 @@ def render_pagination(page: Dict[str, Any], request: Any = None, param: str = "p
     last = 0
     for n in shown:
         if n - last > 1:
-            items.append('<span class="px-1 text-slate-400">…</span>')
+            items.append('<span class="px-1 text-dim">…</span>')
         if n == current:
             items.append(f'<span class="{active}" aria-current="page">{n}</span>')
         else:
@@ -398,4 +398,4 @@ def render_pagination(page: Dict[str, Any], request: Any = None, param: str = "p
         items.append(f'<a href="{esc(href(current + 1))}" class="{normal}" rel="next" aria-label="{next_label}">&rsaquo;</a>')
     else:
         items.append(f'<span class="{disabled}" aria-hidden="true">&rsaquo;</span>')
-    return Markup(f'<nav class="flex flex-wrap items-center justify-center gap-1.5 py-4" aria-label="Pagination">{"".join(items)}</nav>')
+    return Markup(f'<nav class="flex flex-wrap items-center justify-center gap-1 py-4" aria-label="Pagination">{"".join(items)}</nav>')

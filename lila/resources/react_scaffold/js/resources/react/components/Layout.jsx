@@ -5,12 +5,12 @@ export default function Layout({ children }) {
   return (
     <div className="min-h-screen">
       <ProgressBar />
-      <header className="border-b border-border bg-surface dark:bg-surface-dark">
+      <header className="border-b border-border bg-surface">
         <nav className="mx-auto flex max-w-4xl items-center gap-1 px-6 py-3 text-sm">
-          <Link href="/react" exact className="mr-4 font-black text-primary">Lila React</Link>
-          <Link href="/react" exact className="nav-link">Home</Link>
-          <Link href="/react/about" className="nav-link">About</Link>
-          <Link href="/react/checkout" className="nav-link">Checkout</Link>
+          <Link href="/react" exact className="mr-4 font-semibold text-ink">Lila React</Link>
+          <Link href="/react" exact className="nav-link w-auto">Home</Link>
+          <Link href="/react/about" className="nav-link w-auto">About</Link>
+          <Link href="/react/checkout" className="nav-link w-auto">Checkout</Link>
           <ThemeToggle className="ml-auto" />
         </nav>
       </header>

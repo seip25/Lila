@@ -21,14 +21,14 @@ export default function Live() {
         <Button onClick={() => http("/app-events", { method: "POST", body: { text: `Ping ${new Date().toLocaleTimeString()}` } }).catch((e) => toast.error(e.message))}>
           Publish event
         </Button>
-        <ul className="mt-4 space-y-1 text-sm" data-testid="sse-list">{events.map((e, i) => <li key={i}>📨 {e}</li>)}</ul>
+        <ul className="mt-4 space-y-1 text-sm" data-testid="sse-list">{events.map((e, i) => <li key={i}>{e}</li>)}</ul>
       </Card>
       <Card title="WebSocket room" actions={<Badge tone={chat.connected ? "success" : "warning"} soft>{chat.connected ? "connected" : "connecting"}</Badge>}>
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (text) chat.emit("chat:message", { text }); setText(""); }}>
           <Input aria-label="Message" value={text} onChange={(e) => setText(e.target.value)} wrapperClassName="flex-1" />
           <Button type="submit">Send</Button>
         </form>
-        <ul className="mt-4 space-y-1 text-sm" data-testid="ws-list">{messages.map((m, i) => <li key={i}>💬 {m}</li>)}</ul>
+        <ul className="mt-4 space-y-1 text-sm" data-testid="ws-list">{messages.map((m, i) => <li key={i}>{m}</li>)}</ul>
       </Card>
     </div>
   );

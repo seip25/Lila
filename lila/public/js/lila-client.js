@@ -757,42 +757,25 @@ function lila(component, options) {
     }
 
     const type = (options && options.type) || "info";
-    const typeThemes = {
-      success: {
-        classes: "bg-emerald-50/95 dark:bg-emerald-950/90 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100",
-        icon: '<span class="text-emerald-500 font-bold">✓</span>',
-      },
-      error: {
-        classes: "bg-red-50/95 dark:bg-red-950/90 border-red-200 dark:border-red-800 text-red-900 dark:text-red-100",
-        icon: '<span class="text-red-500 font-bold">✕</span>',
-      },
-      danger: {
-        classes: "bg-red-50/95 dark:bg-red-950/90 border-red-200 dark:border-red-800 text-red-900 dark:text-red-100",
-        icon: '<span class="text-red-500 font-bold">✕</span>',
-      },
-      warning: {
-        classes: "bg-amber-50/95 dark:bg-amber-950/90 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-100",
-        icon: '<span class="text-amber-500 font-bold">⚠</span>',
-      },
-      info: {
-        classes: "bg-white/95 dark:bg-slate-900/95 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100",
-        icon: '<span class="text-lila-700 dark:text-lila-300 font-bold">ℹ</span>',
-      },
+    const tones = {
+      success: "text-emerald-700 dark:text-emerald-400",
+      error: "text-red-700 dark:text-red-400",
+      warning: "text-amber-700 dark:text-amber-400",
+      info: "text-lila",
     };
-    const theme = typeThemes[type] || typeThemes["info"];
+    const tone = type === "danger" ? "error" : tones[type] ? type : "info";
 
     const toastEl = document.createElement("div");
-    toastEl.className = `pointer-events-auto flex items-start justify-between gap-3 w-full p-4 rounded-2xl shadow-lg border backdrop-blur-md transition-all duration-300 transform translate-y-0 opacity-100 ${theme.classes}`;
+    toastEl.setAttribute("role", tone === "error" ? "alert" : "status");
+    toastEl.className = "pointer-events-auto flex items-start gap-3 w-full p-4 rounded-xl border border-line bg-surface text-ink shadow-lg transition-all duration-300 transform translate-y-0 opacity-100";
 
-    const title = options && options.title ? `<div class="font-bold text-sm leading-tight">${lilaEscapeHtml(options.title)}</div>` : "";
-    const desc = options && options.description ? `<div class="text-xs opacity-90 mt-0.5">${lilaEscapeHtml(options.description)}</div>` : "";
+    const title = options && options.title ? `<div class="font-semibold text-sm">${lilaEscapeHtml(options.title)}</div>` : "";
+    const desc = options && options.description ? `<div class="text-sm text-dim mt-0.5">${lilaEscapeHtml(options.description)}</div>` : "";
 
     toastEl.innerHTML = `
-      <div class="flex items-start gap-2.5">
-        <div class="text-base leading-none mt-0.5">${theme.icon}</div>
-        <div class="flex-1">${title}${desc}</div>
-      </div>
-      <button class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-base leading-none p-1 cursor-pointer transition-colors" aria-label="Dismiss">&times;</button>
+      <div class="${tones[tone]}">${lilaIcon(tone, "w-5 h-5")}</div>
+      <div class="flex-1 min-w-0">${title}${desc}</div>
+      <button type="button" class="text-dim hover:text-ink cursor-pointer" aria-label="Dismiss">${lilaIcon("x")}</button>
     `;
 
     const closeBtn = toastEl.querySelector("button");
@@ -815,12 +798,12 @@ function lila(component, options) {
     }
 
     const type = (options && options.type) || "info";
-    const bg = type === "error" || type === "danger" ? "bg-red-600 text-white" :
-               type === "success" ? "bg-emerald-600 text-white" :
-               type === "warning" ? "bg-amber-600 text-white" :
-               "bg-slate-900 text-white dark:bg-white dark:text-slate-900";
+    const bg = type === "error" || type === "danger" ? "bg-red-700 text-white" :
+               type === "success" ? "bg-emerald-700 text-white" :
+               type === "warning" ? "bg-amber-400 text-amber-950" :
+               "bg-ink text-surface";
 
-    snackbarEl.className = `fixed bottom-6 left-1/2 -translate-x-1/2 z-[9999] px-5 py-3 rounded-full shadow-2xl font-semibold text-sm flex items-center gap-2 transition-all duration-300 transform translate-y-0 opacity-100 ${bg}`;
+    snackbarEl.className = `fixed bottom-6 left-1/2 -translate-x-1/2 z-[9999] px-5 py-3 rounded-xl shadow-lg font-medium text-sm flex items-center gap-2 transition-all duration-300 transform translate-y-0 opacity-100 ${bg}`;
     snackbarEl.textContent = (options && options.message) || "";
 
     const duration = (options && options.duration) || 3000;
@@ -914,21 +897,21 @@ function dismissToast(toastEl) {
 
 function createCommandPaletteModal() {
   const backdrop = document.createElement("div");
-  backdrop.className = "lila-command-backdrop hidden fixed inset-0 z-[9998] bg-slate-950/50 backdrop-blur-sm flex items-start justify-center pt-20 p-4";
+  backdrop.className = "lila-command-backdrop hidden fixed inset-0 z-[9998] bg-black/50 flex items-start justify-center pt-20 p-4";
   backdrop.innerHTML = `
-    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden transition-all">
-      <div class="flex items-center gap-3 px-4 py-3.5 border-b border-slate-100 dark:border-slate-800">
-        <span class="text-slate-400">🔍</span>
-        <input type="text" class="command-input flex-1 bg-transparent text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none" placeholder="Type a command or search..." />
-        <kbd class="px-2 py-0.5 text-[10px] font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500">ESC</kbd>
+    <div class="bg-surface border border-line rounded-2xl shadow-xl max-w-xl w-full overflow-hidden transition-all">
+      <div class="flex items-center gap-3 px-4 py-3.5 border-b border-line">
+        <span class="text-dim">${lilaIcon("search")}</span>
+        <input type="text" class="command-input flex-1 bg-transparent text-sm text-ink focus:outline-none" placeholder="Type a command or search..." />
+        <kbd class="px-2 py-0.5 text-xs rounded-md bg-soft text-dim">ESC</kbd>
       </div>
       <div class="command-list max-h-80 overflow-y-auto p-2 space-y-1">
-        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-3 py-1.5">Navigation</div>
-        <div class="command-item flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer" data-navigate="/">
-          <span>Home</span><kbd class="text-xs text-slate-400">↵</kbd>
+        <div class="text-xs font-medium text-dim px-3 py-1.5">Navigation</div>
+        <div class="command-item flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium text-ink hover:bg-soft cursor-pointer" data-navigate="/">
+          <span>Home</span><kbd class="text-xs text-dim">↵</kbd>
         </div>
-        <div class="command-item flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer" data-navigate="/docs">
-          <span>Documentation</span><kbd class="text-xs text-slate-400">↵</kbd>
+        <div class="command-item flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium text-ink hover:bg-soft cursor-pointer" data-navigate="/docs">
+          <span>Documentation</span><kbd class="text-xs text-dim">↵</kbd>
         </div>
       </div>
     </div>
@@ -1745,9 +1728,9 @@ const LILA_SPINNER =
   '<svg class="lila-spinner animate-spin -ml-0.5 mr-2 h-4 w-4 inline-block align-[-2px]" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg>';
 
 const LILA_MESSAGE_STYLES = {
-  success: "rounded-xl border px-4 py-3 text-sm font-medium bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200",
-  error: "rounded-xl border px-4 py-3 text-sm font-medium bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-800 dark:text-red-200",
-  info: "rounded-xl border px-4 py-3 text-sm font-medium bg-lila-50 dark:bg-lila-950/50 border-lila-200 dark:border-lila-300/25 text-lila-800 dark:text-lila-200",
+  success: "rounded-xl px-4 py-3 text-sm font-medium bg-emerald-50 dark:bg-emerald-400/10 text-emerald-900 dark:text-emerald-200",
+  error: "rounded-xl px-4 py-3 text-sm font-medium bg-red-50 dark:bg-red-400/10 text-red-900 dark:text-red-200",
+  info: "rounded-xl px-4 py-3 text-sm font-medium bg-lila-50 dark:bg-lila-300/10 text-lila-900 dark:text-lila-200",
 };
 
 function lilaAttr(el, name, fallback = null) {
@@ -2200,6 +2183,34 @@ if (typeof window !== "undefined") {
   else document.addEventListener("DOMContentLoaded", () => lilaInitSSE());
 }
 
+/** Texts of the built-in widgets, by <html lang>. Change them with window.LILA_TEXTS = { es: {...} }. */
+const LILA_WIDGET_TEXTS = {
+  en: { search: "Search", edit: "Edit", delete: "Delete", actions: "Actions", empty: "No records yet", noMatch: "Nothing matches your search", of: "of", pages: "Pages", previous: "Previous", next: "Next" },
+  es: { search: "Buscar", edit: "Editar", delete: "Eliminar", actions: "Acciones", empty: "Todavía no hay registros", noMatch: "No hay resultados para la búsqueda", of: "de", pages: "Páginas", previous: "Anterior", next: "Siguiente" },
+  pt: { search: "Buscar", edit: "Editar", delete: "Excluir", actions: "Ações", empty: "Ainda não há registros", noMatch: "Nenhum resultado para a busca", of: "de", pages: "Páginas", previous: "Anterior", next: "Próxima" },
+  zh: { search: "搜索", edit: "编辑", delete: "删除", actions: "操作", empty: "暂无记录", noMatch: "没有匹配的结果", of: "/", pages: "页码", previous: "上一页", next: "下一页" },
+};
+
+function lilaWidgetTexts() {
+  const lang = (document.documentElement.lang || "en").slice(0, 2).toLowerCase();
+  return { ...LILA_WIDGET_TEXTS.en, ...LILA_WIDGET_TEXTS[lang], ...((window.LILA_TEXTS || {})[lang] || {}) };
+}
+
+const LILA_ICONS = {
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.4-4.4"/>',
+  left: '<path d="m15 18-6-6 6-6"/>',
+  right: '<path d="m9 18 6-6-6-6"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  success: '<path d="M22 11.1V12a10 10 0 1 1-5.9-9.1"/><path d="M22 4 12 14l-3-3"/>',
+  error: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
+  warning: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+};
+
+function lilaIcon(name, cls = "w-4 h-4") {
+  return `<svg class="${cls} shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${LILA_ICONS[name] || ""}</svg>`;
+}
+
 /**
  * Modern ResponsiveDataTable with pure Tailwind CSS
  */
@@ -2222,11 +2233,7 @@ class ResponsiveDataTable {
       breakpoint: 768,
       ...options,
       labels: {
-        search: "Search records...",
-        edit: "Edit",
-        delete: "Delete",
-        actions: "Actions",
-        empty: "No records found",
+        ...lilaWidgetTexts(),
         ...(options && options.labels ? options.labels : {}),
       },
     };
@@ -2269,19 +2276,20 @@ class ResponsiveDataTable {
   renderContainer() {
     const searchLabel = lilaEscapeAttr(this.options.labels.search);
     this.container.innerHTML = `
-      <section class="w-full flex flex-col gap-4">
+      <section class="w-full flex flex-col gap-3">
         ${
           this.options.search
-            ? `<div class="flex items-center justify-between">
-                <input type="search" class="datatable-search-input w-full sm:w-72 px-4 py-2.5 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300 text-slate-800 dark:text-slate-100 transition-all" placeholder="${searchLabel}" aria-label="${searchLabel}" />
-              </div>`
+            ? `<label class="relative block w-full sm:w-72 text-dim">
+                <span class="absolute inset-y-0 left-3 flex items-center pointer-events-none">${lilaIcon("search")}</span>
+                <input type="search" class="datatable-search-input input-lila pl-9!" placeholder="${searchLabel}" aria-label="${searchLabel}" enterkeyhint="search" />
+              </label>`
             : ""
         }
-        <div class="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
-          <table class="datatable-table hidden w-full text-sm text-left border-collapse"></table>
-          <div class="datatable-mobile p-3"></div>
+        <div class="datatable-scroll overflow-x-auto rounded-xl border border-line bg-surface" tabindex="0" role="region" aria-label="${lilaEscapeAttr(this.options.title || searchLabel)}">
+          <table class="datatable-table table-lila hidden"></table>
+          <div class="datatable-mobile"></div>
         </div>
-        ${this.options.pagination ? `<nav class="datatable-pagination flex items-center justify-center flex-wrap gap-1.5 py-2"></nav>` : ""}
+        ${this.options.pagination ? `<nav class="datatable-pagination flex items-center justify-between flex-wrap gap-3 text-sm text-dim" aria-label="${lilaEscapeAttr(this.options.labels.pages)}"></nav>` : ""}
       </section>
     `;
   }
@@ -2304,78 +2312,83 @@ class ResponsiveDataTable {
     if (this.options.pagination) this.renderPagination();
   }
 
+  _isNumeric(key) {
+    // Numbers line up on the right; ids stay on the left as labels.
+    if (key === (this.options.idKey || "id") || /(^|_)id$/.test(key)) return false;
+    const values = this.options.data.map((row) => row[key]).filter((v) => v !== null && v !== undefined && v !== "");
+    return values.length > 0 && values.every((v) => typeof v === "number");
+  }
+
+  _emptyText() {
+    const labels = this.options.labels;
+    return lilaEscapeHtml(this.options.data.length ? labels.noMatch : labels.empty);
+  }
+
+  _actionButtons(item, large) {
+    const id = lilaEscapeAttr(item[this.options.idKey || "id"]);
+    const labels = this.options.labels;
+    const base = `btn btn-ghost btn-sm cursor-pointer${large ? " flex-1" : ""}`;
+    return (this.options.edit ? `<button type="button" class="datatable-btn-edit ${base}" data-id="${id}">${lilaEscapeHtml(labels.edit)}</button>` : "")
+      + (this.options.delete ? `<button type="button" class="datatable-btn-delete ${base} text-red-700 dark:text-red-400" data-id="${id}">${lilaEscapeHtml(labels.delete)}</button>` : "");
+  }
+
   renderDesktopTable(table) {
     const labels = this.options.labels;
-    const theadRows = this.options.columns.map((col) => {
+    const columns = this.options.columns.map((col) => ({ ...col, cls: this._isNumeric(col.key) ? ' class="num"' : "" }));
+    const theadRows = columns.map((col) => {
       const title = this.options.headerTitles[col.key] || col.title || col.key;
-      return `<th class="px-4 py-3.5 font-bold">${lilaEscapeHtml(title)}</th>`;
+      return `<th scope="col"${col.cls}>${lilaEscapeHtml(title)}</th>`;
     }).join("");
 
-    const actionsHeader = this.options.edit || this.options.delete ? `<th class="px-4 py-3.5 font-bold text-right">${lilaEscapeHtml(labels.actions)}</th>` : "";
+    const hasActions = this.options.edit || this.options.delete;
+    const actionsHeader = hasActions ? `<th scope="col"><span class="sr-only">${lilaEscapeHtml(labels.actions)}</span></th>` : "";
 
     const startIndex = (this.currentPage - 1) * this.options.rowsPerPage;
     const pageItems = this.filteredData.slice(startIndex, startIndex + this.options.rowsPerPage);
-    const idKey = this.options.idKey || "id";
 
     const tbodyRows = pageItems.map((item) => {
-      const cells = this.options.columns.map((col) => {
+      const cells = columns.map((col) => {
         const val = item[col.key];
-        return `<td class="px-4 py-3.5 text-slate-700 dark:text-slate-300 align-middle">${val !== undefined && val !== null ? lilaEscapeHtml(val) : "-"}</td>`;
+        const shown = val !== undefined && val !== null && val !== "" ? lilaEscapeHtml(val) : '<span class="text-dim">–</span>';
+        return `<td${col.cls}>${shown}</td>`;
       }).join("");
-
-      let actionBtns = "";
-      if (this.options.edit || this.options.delete) {
-        actionBtns = `<td class="px-4 py-3.5 text-right align-middle"><div class="flex items-center justify-end gap-2">`;
-        if (this.options.edit) {
-          actionBtns += `<button class="datatable-btn-edit px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-all cursor-pointer" data-id="${lilaEscapeAttr(item[idKey])}">${lilaEscapeHtml(labels.edit)}</button>`;
-        }
-        if (this.options.delete) {
-          actionBtns += `<button class="datatable-btn-delete px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500 hover:text-white transition-all cursor-pointer" data-id="${lilaEscapeAttr(item[idKey])}">${lilaEscapeHtml(labels.delete)}</button>`;
-        }
-        actionBtns += `</div></td>`;
-      }
-
-      return `<tr class="border-b border-slate-100 dark:border-slate-800/60 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">${cells}${actionBtns}</tr>`;
+      const actions = hasActions ? `<td class="py-1.5!"><div class="flex justify-end gap-1">${this._actionButtons(item)}</div></td>` : "";
+      return `<tr>${cells}${actions}</tr>`;
     }).join("");
 
     table.innerHTML = `
-      <thead><tr class="border-b border-slate-200 dark:border-slate-800 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50/60 dark:bg-slate-900/50">${theadRows}${actionsHeader}</tr></thead>
-      <tbody>${tbodyRows || `<tr><td colspan="100%" class="p-8 text-center text-slate-400">${lilaEscapeHtml(labels.empty)}</td></tr>`}</tbody>
+      <thead><tr>${theadRows}${actionsHeader}</tr></thead>
+      <tbody>${tbodyRows || `<tr><td colspan="${columns.length + 1}" class="py-12! text-center text-dim!">${this._emptyText()}</td></tr>`}</tbody>
     `;
 
     this.bindActionEvents(table);
   }
 
   renderMobileView(container) {
-    const labels = this.options.labels;
     const startIndex = (this.currentPage - 1) * this.options.rowsPerPage;
     const pageItems = this.filteredData.slice(startIndex, startIndex + this.options.rowsPerPage);
 
     if (pageItems.length === 0) {
-      container.innerHTML = `<div class="p-6 text-center text-slate-400">${lilaEscapeHtml(labels.empty)}</div>`;
+      container.innerHTML = `<div class="px-4 py-12 text-center text-sm text-dim">${this._emptyText()}</div>`;
       return;
     }
 
     container.innerHTML = pageItems.map((item) => {
-      const summaryText = this.options.summaryFields.map((k) => item[k]).filter((v) => v !== undefined && v !== null && v !== "").map(lilaEscapeHtml).join(" • ");
+      const summaryText = this.options.summaryFields.map((k) => item[k]).filter((v) => v !== undefined && v !== null && v !== "").map(lilaEscapeHtml).join(" · ");
       const details = this.options.columns
         .filter((c) => !this.options.summaryFields.includes(c.key))
         .map((c) => {
           const title = this.options.headerTitles[c.key] || c.title || c.key;
           const raw = item[c.key];
-          const shown = raw !== undefined && raw !== null && raw !== "" ? lilaEscapeHtml(raw) : "-";
-          return `<div class="flex items-center justify-between py-1 text-xs"><dt class="font-bold text-slate-400 uppercase">${lilaEscapeHtml(title)}</dt><dd class="text-slate-700 dark:text-slate-200 font-medium">${shown}</dd></div>`;
+          const shown = raw !== undefined && raw !== null && raw !== "" ? lilaEscapeHtml(raw) : "–";
+          return `<div class="flex items-baseline justify-between gap-4 text-sm"><dt class="text-dim">${lilaEscapeHtml(title)}</dt><dd class="text-ink text-right break-words min-w-0">${shown}</dd></div>`;
         }).join("");
-      const idKey = this.options.idKey || "id";
 
       return `
-        <article class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 mb-3 shadow-sm">
-          <h3 class="font-bold text-sm text-slate-900 dark:text-slate-100 pb-2 border-b border-slate-100 dark:border-slate-800 mb-2">${summaryText || "Item"}</h3>
-          <dl class="space-y-1 mb-3">${details}</dl>
-          <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            ${this.options.edit ? `<button class="datatable-btn-edit px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200" data-id="${lilaEscapeAttr(item[idKey])}">${lilaEscapeHtml(labels.edit)}</button>` : ""}
-            ${this.options.delete ? `<button class="datatable-btn-delete px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-500/10 text-red-600 dark:text-red-400" data-id="${lilaEscapeAttr(item[idKey])}">${lilaEscapeHtml(labels.delete)}</button>` : ""}
-          </div>
+        <article class="p-4 border-b border-line last:border-b-0">
+          <h3 class="font-semibold text-ink mb-2">${summaryText || "–"}</h3>
+          <dl class="flex flex-col gap-1.5">${details}</dl>
+          ${this.options.edit || this.options.delete ? `<div class="flex gap-2 mt-3">${this._actionButtons(item, true)}</div>` : ""}
         </article>
       `;
     }).join("");
@@ -2418,24 +2431,31 @@ class ResponsiveDataTable {
   renderPagination() {
     const nav = this.container.querySelector(".datatable-pagination");
     if (!nav) return;
-    const pageCount = Math.ceil(this.filteredData.length / this.options.rowsPerPage);
-    if (pageCount <= 1) {
+    const labels = this.options.labels;
+    const total = this.filteredData.length;
+    const pageCount = Math.ceil(total / this.options.rowsPerPage);
+    if (!total) {
       nav.innerHTML = "";
       return;
     }
 
-    const baseClass = "px-3.5 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer";
-    const activeClass = "px-3.5 py-2 text-xs font-bold rounded-xl bg-lila-700 text-white dark:bg-lila-300 dark:text-[#140a24] shadow-sm cursor-pointer";
-
-    let html = `<button class="${baseClass}" ${this.currentPage === 1 ? "disabled" : ""} data-page="${this.currentPage - 1}">«</button>`;
-    for (const item of this._pageWindow(pageCount)) {
-      if (item === "...") {
-        html += `<span class="px-2 py-2 text-xs text-slate-400 select-none">…</span>`;
-      } else {
-        html += `<button class="${item === this.currentPage ? activeClass : baseClass}" data-page="${item}">${item}</button>`;
+    const from = (this.currentPage - 1) * this.options.rowsPerPage + 1;
+    const to = Math.min(total, from + this.options.rowsPerPage - 1);
+    let html = `<span class="tabular-nums">${from}–${to} ${lilaEscapeHtml(labels.of)} ${total}</span>`;
+    if (pageCount > 1) {
+      const base = "min-w-8 h-8 px-2 inline-flex items-center justify-center rounded-lg font-medium tabular-nums cursor-pointer transition-colors disabled:opacity-40 disabled:pointer-events-none";
+      const normal = `${base} hover:bg-soft hover:text-ink`;
+      const active = `${base} bg-lila-100 text-lila-800 dark:bg-lila-300/15 dark:text-lila-300`;
+      html += `<div class="flex items-center gap-1"><button type="button" class="${normal}" aria-label="${lilaEscapeAttr(labels.previous)}" ${this.currentPage === 1 ? "disabled" : ""} data-page="${this.currentPage - 1}">${lilaIcon("left")}</button>`;
+      for (const item of this._pageWindow(pageCount)) {
+        if (item === "...") {
+          html += `<span class="px-1 select-none">…</span>`;
+        } else {
+          html += `<button type="button" class="${item === this.currentPage ? active : normal}"${item === this.currentPage ? ' aria-current="page"' : ""} data-page="${item}">${item}</button>`;
+        }
       }
+      html += `<button type="button" class="${normal}" aria-label="${lilaEscapeAttr(labels.next)}" ${this.currentPage === pageCount ? "disabled" : ""} data-page="${this.currentPage + 1}">${lilaIcon("right")}</button></div>`;
     }
-    html += `<button class="${baseClass}" ${this.currentPage === pageCount ? "disabled" : ""} data-page="${this.currentPage + 1}">»</button>`;
 
     nav.innerHTML = html;
     nav.querySelectorAll("button[data-page]").forEach((btn) => {

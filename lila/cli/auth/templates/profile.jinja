@@ -1,212 +1,109 @@
-<div
-  class="min-h-screen bg-bg-body dark:bg-bg-body-dark text-slate-800 dark:text-slate-200 transition-colors duration-300 font-sans flex flex-col">
-  <!-- Header -->
-  <header
-    class="bg-surface dark:bg-surface-dark border-b border-slate-200 dark:border-slate-800 shadow-sm py-4 sticky top-0 z-50">
-    <div class="max-w-7xl mx-auto px-4 flex justify-between items-center">
-      <h3>
-        <a href="/dashboard"
-          class="text-2xl font-black bg-gradient-to-r from-lila-800 via-lila-700 to-lila-500 dark:from-[#e5c2ff] dark:via-lila-300 dark:to-indigo-400 bg-clip-text text-transparent">Lila</a>
-      </h3>
-      <div class="flex items-center gap-2">
-        <x-badge color="lila">{{ user.name }}</x-badge>
-        <x-theme-toggle />
+<x-user-shell :user="user">
+  {{ csrf_input | safe }}
+  <x-page-header :title="translate['profile'] | default('Profile')" :subtitle="translate['manage_profile_desc'] | default('Manage your account details and security settings.')" />
+
+  <x-card :title="translate['your_details'] | default('Your details')">
+    <x-form class="flex flex-col gap-4" id="update-profile-form" action="/profile" method="post" reset="password,password_2">
+      <div class="grid sm:grid-cols-2 gap-4">
+        <x-input type="text" id="name" name="name" :label="translate['full_name'] | default('Name')" :value="user.name" autocomplete="name" required />
+        <x-input type="email" id="email" name="email" :label="translate['email'] | default('Email Address')" :value="user.email" autocomplete="username" disabled required />
+        <x-input type="password" id="password_2" name="password_2" :label="(translate['new_password'] | default('New password')) ~ ' (' ~ (translate['optional'] | default('Optional') | lower) ~ ')'" autocomplete="new-password" />
+        <x-input type="password" id="password" name="password" :label="translate['current_password'] | default('Current password')" :help="translate['current_password_help'] | default('We ask for it to save any change.')" autocomplete="current-password" required />
+      </div>
+      <p id="message" data-message hidden></p>
+      <div class="flex justify-end">
+        <x-button type="submit">{{ translate['save'] | default('Save') }}</x-button>
+      </div>
+    </x-form>
+  </x-card>
+
+  {# Google Authenticator #}
+  <x-card id="security-2fa">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div class="flex-1 basis-72">
+        <h2 class="text-base font-semibold flex flex-wrap items-center gap-2">
+          {{ translate['two_factor_auth'] | default('Two-step verification') }}
+          {% if two_factor and two_factor.enabled %}
+          <x-badge color="success">{{ translate['enabled'] | default('Active') }}</x-badge>
+          {% else %}
+          <x-badge color="warning">{{ translate['disabled'] | default('Off') }}</x-badge>
+          {% endif %}
+        </h2>
+        <p class="text-dim mt-1">
+          {% if two_factor and two_factor.enabled %}
+          {{ translate['two_factor_active_desc'] | default('Your account is protected with Google Authenticator.') }}
+          ({{ two_factor.backup_codes_remaining | default(0) }} {{ translate['recovery_codes_left'] | default('recovery codes left') }})
+          {% else %}
+          {{ translate['two_factor_off_desc'] | default('Scan a QR code with Google Authenticator to require a 6-digit code at sign-in.') }}
+          {% endif %}
+        </p>
+      </div>
+      {% if not (two_factor and two_factor.enabled) %}
+      <x-button id="btn-start-2fa" variant="outline" data-onclick="startUser2faSetup">{{ translate['activate'] | default('Activate') }}</x-button>
+      {% endif %}
+    </div>
+
+    <div id="user-2fa-setup-panel" hidden class="mt-5 pt-5 border-t border-line">
+      <div class="flex flex-col sm:flex-row gap-6">
+        <div id="user-2fa-qr" class="self-center sm:self-start p-3 bg-white rounded-xl border border-line shrink-0"></div>
+        <div class="flex-1 min-w-0 flex flex-col gap-4">
+          <p>{{ translate['scan_qr'] | default('Scan the code with Google Authenticator, or type this key in the app:') }}</p>
+          <code id="user-2fa-secret" class="font-mono break-all bg-soft rounded-lg px-3 py-2"></code>
+          <form id="user-2fa-enable-form" class="flex flex-col gap-4 max-w-xs">
+            <x-input type="text" id="user-2fa-code" name="code" :label="translate['six_digit_code'] | default('6-digit code')" placeholder="123456" inputmode="numeric" autocomplete="one-time-code" class="font-mono tracking-widest" required />
+            <x-button type="submit" class="self-start">{{ translate['confirm_enable_2fa'] | default('Verify and activate') }}</x-button>
+          </form>
+        </div>
       </div>
     </div>
-  </header>
 
-  <!-- Main Container -->
-  <div class="max-w-7xl w-full mx-auto px-4 py-8 flex-1 grid grid-cols-1 md:grid-cols-4 gap-8">
-    <!-- Sidebar Menu -->
-    <aside class="md:col-span-1 flex flex-col gap-2">
-      <x-card class="p-4 space-y-1">
-        <h4 class="text-xs font-black uppercase text-slate-400 px-3 mb-2 tracking-wider">{{ translate['menu'] | default('Menu') }}</h4>
+    <div id="user-2fa-backup-box" hidden class="mt-5 pt-5 border-t border-line flex-col gap-4 [&:not([hidden])]:flex">
+      <x-alert type="warning">{{ translate['save_recovery_codes'] | default('Save these recovery codes now: each one works once and they are not shown again.') }}</x-alert>
+      <pre id="user-2fa-backup-list" class="p-4 rounded-xl bg-soft font-mono text-sm select-all sm:columns-2"></pre>
+      <div class="flex gap-2">
+        <x-button variant="outline" data-copy="#user-2fa-backup-list"><x-icon name="copy" />{{ translate['copy'] | default('Copy') }}</x-button>
+        <x-button data-onclick="reloadProfilePage">{{ translate['done'] | default('Done') }}</x-button>
+      </div>
+    </div>
 
-        {# view:dashboard #}
-        <a href="/dashboard"
-          class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-lila-700 dark:hover:text-lila-300 transition-all">
-          <span>🏠</span> {{ translate['home'] | default('Home') }}
-        </a>
-        {# /view #}
-        <a href="/profile"
-          class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-bold bg-lila-700 text-white dark:bg-lila-300 dark:text-[#140a24] shadow-sm transition-all">
-          <span>👤</span> {{ user.name }}
-        </a>
-        <a href="?lang=es"
-          class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 transition-all">
-          <span>🇪🇸</span> Español (Esp)
-        </a>
-        <a href="?lang=en"
-          class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 transition-all">
-          <span>🇺🇸</span> English (US)
-        </a>
-        <a href="?lang=pt"
-          class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 transition-all">
-          <span>🇧🇷</span> Português (BR)
-        </a>
+    {% if two_factor and two_factor.enabled %}
+    <div class="mt-5 pt-5 border-t border-line grid md:grid-cols-2 gap-8">
+      <form id="user-2fa-regen-form" class="flex flex-col gap-4">
+        <h3 class="font-semibold">{{ translate['new_recovery_codes'] | default('New recovery codes') }}</h3>
+        <x-input type="password" id="regen-password" name="password" :label="translate['current_password'] | default('Current password')" autocomplete="current-password" required />
+        <x-input type="text" id="regen-code" name="code" :label="translate['six_digit_code'] | default('6-digit code')" placeholder="123456" inputmode="numeric" autocomplete="one-time-code" required />
+        <x-button type="submit" variant="outline" class="self-start">{{ translate['generate_codes'] | default('Generate codes') }}</x-button>
+      </form>
+      <form id="user-2fa-disable-form" class="flex flex-col gap-4">
+        <h3 class="font-semibold">{{ translate['turn_off_2fa'] | default('Turn off two-step verification') }}</h3>
+        <x-input type="password" id="disable-password" name="password" :label="translate['current_password'] | default('Current password')" autocomplete="current-password" required />
+        <x-input type="text" id="disable-code" name="code" :label="translate['authenticator_code'] | default('Google Authenticator or recovery code')" autocomplete="one-time-code" required />
+        <x-button type="submit" variant="danger" class="self-start">{{ translate['turn_off'] | default('Turn off') }}</x-button>
+      </form>
+    </div>
+    {% endif %}
+  </x-card>
 
-        <hr class="border-slate-200 dark:border-slate-800 my-2" />
-
-        <x-button href="/logout" variant="secondary" size="sm" no-router class="w-full justify-center">
-          {{ translate['logout'] | default('Log Out') }}
-        </x-button>
-      </x-card>
-    </aside>
-
-    <!-- Main Content -->
-    {{ csrf_input | safe }}
-
-    <main class="md:col-span-3 flex flex-col gap-6">
-      <x-card class="p-8 flex flex-col gap-6">
-        <div>
-          <h1 class="text-3xl font-black text-slate-850 dark:text-slate-100 tracking-tight">{{ translate['profile'] | default('Profile') }}</h1>
-          <p class="text-xs text-slate-400 mt-1">{{ translate['manage_profile_desc'] | default('Manage your account details and security settings.') }}</p>
-        </div>
-
-        <div
-          class="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <p class="text-sm"><strong class="font-bold text-slate-500 mr-1">{{ translate['name'] | default('Name') }}:</strong> {{ user.name }}</p>
-          <p class="text-sm"><strong class="font-bold text-slate-500 mr-1">{{ translate['email'] | default('Email Address') }}:</strong> {{ user.email }}</p>
-        </div>
-
-        <x-form id="update-profile-form" action="/profile" method="post" reset="password,password_2" class="space-y-6">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <x-input type="text" id="name" name="name" :label="translate['full_name'] | default(translate['name'] | default('Name'))" :value="user.name" required />
-            <x-input type="email" id="email" name="email" :label="translate['email'] | default('Email Address')" :value="user.email" class="opacity-60 cursor-not-allowed" disabled required />
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <x-input type="password" id="password" name="password" :label="(translate['password'] | default('Password')) ~ ' (' ~ (translate['current'] | default('Current')) ~ ')'" placeholder="••••••••" required />
-            <x-input type="password" id="password_2" name="password_2" :label="(translate['new_password'] | default('New password')) ~ ' (' ~ (translate['optional'] | default('Optional')) ~ ')'" placeholder="••••••••" />
-          </div>
-
-          <div class="flex items-center justify-between gap-4 pt-2">
-            <p id="message" data-message hidden></p>
-            <x-button type="submit" variant="primary" size="sm">
-              {{ translate['save'] | default('Save') }}
-            </x-button>
-          </div>
-        </x-form>
-
-        <hr class="border-slate-200 dark:border-slate-800 my-2" />
-
-        <!-- Two-Factor Authentication (Google Authenticator) -->
-        <section id="security-2fa" class="border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 class="text-lg font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                <span>🔐</span> {{ translate['two_factor_auth'] | default('Google Authenticator (2FA)') }}
-                {% if two_factor and two_factor.enabled %}
-                <x-badge color="success">{{ translate['enabled'] | default('Active') }}</x-badge>
-                {% else %}
-                <x-badge color="warning">{{ translate['disabled'] | default('Off') }}</x-badge>
-                {% endif %}
-              </h3>
-              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                {% if two_factor and two_factor.enabled %}
-                  {{ translate['two_factor_active_desc'] | default('Your account is protected with Google Authenticator.') }}
-                  ({{ two_factor.backup_codes_remaining | default(0) }} {{ translate['recovery_codes_left'] | default('recovery codes left') }})
-                {% else %}
-                  {{ translate['two_factor_off_desc'] | default('Scan a QR code with Google Authenticator to require a 6-digit code at sign-in.') }}
-                {% endif %}
-              </p>
-            </div>
-            {% if not (two_factor and two_factor.enabled) %}
-            <x-button type="button" id="btn-start-2fa" variant="primary" size="sm" data-onclick="startUser2faSetup">
-              {{ translate['enable_2fa'] | default('Enable Google Authenticator') }}
-            </x-button>
-            {% endif %}
-          </div>
-
-          <!-- Inline 2FA Setup Panel -->
-          <div id="user-2fa-setup-panel" hidden class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
-            <p class="text-xs text-slate-600 dark:text-slate-300">
-              1. Open <strong>Google Authenticator</strong> (or Authy) and scan the QR code below, or enter the setup key manually.
-            </p>
-            <div class="flex flex-col sm:flex-row items-center gap-4">
-              <div id="user-2fa-qr" class="p-2 bg-white rounded-xl border border-slate-200"></div>
-              <div class="flex-1 w-full space-y-3">
-                <div class="p-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                  <span class="block text-[10px] font-bold uppercase text-slate-400">Manual Setup Key</span>
-                  <code id="user-2fa-secret" class="text-xs font-mono font-bold break-all"></code>
-                </div>
-                <form id="user-2fa-enable-form" class="space-y-3">
-                  <div>
-                    <label for="user-2fa-code" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      2. Enter 6-Digit Verification Code
-                    </label>
-                    <input type="text" id="user-2fa-code" name="code" required inputmode="numeric" autocomplete="one-time-code" placeholder="123456"
-                      class="w-full px-3.5 py-2 font-mono tracking-[0.25em] text-center bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm" />
-                  </div>
-                  <x-button type="submit" variant="primary" size="sm">
-                    {{ translate['confirm_enable_2fa'] | default('Verify & Enable 2FA') }}
-                  </x-button>
-                </form>
-              </div>
-            </div>
-          </div>
-
-          <!-- One-time Recovery Codes Box -->
-          <div id="user-2fa-backup-box" hidden class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-3">
-            <p class="text-xs text-amber-800 dark:text-amber-200 font-semibold">
-              Save these single-use recovery codes now. They will not be displayed again.
-            </p>
-            <pre id="user-2fa-backup-list" class="p-3 rounded-xl bg-white dark:bg-slate-950 border border-amber-200 dark:border-amber-800 font-mono text-xs select-all"></pre>
-            <x-button type="button" variant="secondary" size="sm" data-onclick="reloadProfilePage">
-              Done
-            </x-button>
-          </div>
-
-          {% if two_factor and two_factor.enabled %}
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-            <form id="user-2fa-regen-form" class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
-              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Regenerate Recovery Codes</h4>
-              <x-input type="password" id="regen-password" name="password" label="Current Password" placeholder="••••••••" required />
-              <x-input type="text" id="regen-code" name="code" label="6-Digit Google Authenticator Code" placeholder="123456" autocomplete="one-time-code" required />
-              <x-button type="submit" variant="secondary" size="sm">Regenerate Codes</x-button>
-            </form>
-
-            <form id="user-2fa-disable-form" class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
-              <h4 class="text-xs font-bold uppercase tracking-wider text-red-600 dark:text-red-400">Disable 2FA</h4>
-              <x-input type="password" id="disable-password" name="password" label="Current Password" placeholder="••••••••" required />
-              <x-input type="text" id="disable-code" name="code" label="6-Digit Code or Recovery Code" placeholder="123456" autocomplete="one-time-code" required />
-              <x-button type="submit" variant="danger" size="sm">Disable Google Authenticator</x-button>
-            </form>
-          </div>
-          {% endif %}
-        </section>
-
-        <hr class="border-slate-250 dark:border-slate-800 my-4" />
-
-        <div class="border border-red-200 dark:border-red-950/40 rounded-2xl p-6 bg-red-50/20 dark:bg-red-950/10">
-          <h4 class="text-lg font-black text-red-600 dark:text-red-400 mb-2">{{ translate['danger_zone'] | default('Danger Zone') }}</h4>
-          <p class="text-xs text-slate-500 mb-4">{{ translate['once_you_delete_your_account_there_is_no_going_back'] | default('Once you delete your account, there is no going back.') }}</p>
-
-          <x-form id="delete-account-form" action="/delete-account" method="post"
-            :confirm="translate['once_you_delete_your_account_there_is_no_going_back'] | default('Once you delete your account, there is no going back.')"
-            redirect="/login" no-router>
-            <x-button type="button" variant="secondary" size="sm" id="show-delete-password"
-              data-toggle-hidden="#delete-password-div" aria-expanded="false">
-              {{ translate['delete account'] | default('Delete Account') }}
-            </x-button>
-
-            <div id="delete-password-div" hidden class="mt-4 space-y-4">
-              <div class="max-w-sm">
-                <x-input type="password" id="delete-password" name="password" :label="translate['password'] | default('Password')" placeholder="••••••••" required />
-              </div>
-              <div class="flex items-center gap-4">
-                <x-button type="submit" variant="danger" size="sm">
-                  {{ translate['delete account'] | default('Delete Account') }}
-                </x-button>
-                <p id="delete-message" data-message hidden></p>
-              </div>
-            </div>
-          </x-form>
-        </div>
-      </x-card>
-    </main>
-  </div>
-</div>
+  <x-card>
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div class="flex-1 basis-72">
+        <h2 class="text-base font-semibold">{{ translate['delete account'] | default('Delete Account') }}</h2>
+        <p class="text-dim mt-1">{{ translate['once_you_delete_your_account_there_is_no_going_back'] | default('Once you delete your account, there is no going back.') }}</p>
+      </div>
+      <x-button variant="outline" id="show-delete-password" class="text-red-700 dark:text-red-400"
+        data-toggle-hidden="#delete-password-div" aria-expanded="false">{{ translate['delete account'] | default('Delete Account') }}</x-button>
+    </div>
+    <div id="delete-password-div" hidden class="mt-5 pt-5 border-t border-line">
+      <x-form id="delete-account-form" action="/delete-account" method="post" class="flex flex-col gap-4 max-w-sm"
+        :confirm="translate['once_you_delete_your_account_there_is_no_going_back'] | default('Once you delete your account, there is no going back.')"
+        redirect="/login" no-router>
+        <x-input type="password" id="delete-password" name="password" :label="translate['current_password'] | default('Current password')" autocomplete="current-password" required />
+        <p id="delete-message" data-message hidden></p>
+        <x-button type="submit" variant="danger" class="self-start">{{ translate['delete account'] | default('Delete Account') }}</x-button>
+      </x-form>
+    </div>
+  </x-card>
+</x-user-shell>
 
 <script{{ nonce_attr | default('') }}>
   function reloadProfilePage() {
@@ -217,7 +114,7 @@
     try {
       var res = await Http('/profile/2fa/setup', 'POST', {});
       if (!res || !res.success) {
-        lila('toast', { title: 'Error', description: (res && res.msg) || 'Could not start 2FA setup', type: 'error' });
+        lila('toast', { title: {{ (translate["error"] | default("Error")) | tojson }}, description: (res && res.msg) || {{ (translate["error_page_desc"] | default("The request could not be completed.")) | tojson }}, type: 'error' });
         return;
       }
       document.getElementById('user-2fa-qr').innerHTML = res.qr_svg || '';
@@ -226,7 +123,7 @@
       var inp = document.getElementById('user-2fa-code');
       if (inp) inp.focus();
     } catch (err) {
-      lila('toast', { title: 'Error', description: (err && err.data && err.data.msg) || err.message || 'Error', type: 'error' });
+      lila('toast', { title: {{ (translate["error"] | default("Error")) | tojson }}, description: (err && err.data && err.data.msg) || err.message || 'Error', type: 'error' });
     }
   }
 
@@ -242,12 +139,12 @@
             document.getElementById('user-2fa-setup-panel').hidden = true;
             document.getElementById('user-2fa-backup-list').textContent = (res.backup_codes || []).join('\n');
             document.getElementById('user-2fa-backup-box').hidden = false;
-            lila('toast', { title: '2FA Active', description: res.msg || 'Google Authenticator enabled.', type: 'success' });
+            lila('toast', { title: {{ (translate["Two-factor authentication enabled"] | default("Two-step verification is on")) | tojson }}, description: res.msg || '', type: 'success' });
           } else {
-            lila('toast', { title: 'Error', description: (res && res.msg) || 'Invalid code', type: 'error' });
+            lila('toast', { title: {{ (translate["error"] | default("Error")) | tojson }}, description: (res && res.msg) || {{ (translate["Invalid 6-digit code"] | default("Invalid 6-digit code")) | tojson }}, type: 'error' });
           }
         } catch (err) {
-          lila('toast', { title: 'Error', description: (err && err.data && err.data.msg) || err.message || 'Invalid code', type: 'error' });
+          lila('toast', { title: {{ (translate["error"] | default("Error")) | tojson }}, description: (err && err.data && err.data.msg) || err.message || {{ (translate["Invalid 6-digit code"] | default("Invalid 6-digit code")) | tojson }}, type: 'error' });
         }
       });
     }
@@ -263,12 +160,12 @@
             document.getElementById('user-2fa-backup-list').textContent = (res.backup_codes || []).join('\n');
             document.getElementById('user-2fa-backup-box').hidden = false;
             regenForm.reset();
-            lila('toast', { title: 'Recovery Codes Updated', description: res.msg || 'Save your new codes.', type: 'success' });
+            lila('toast', { title: {{ (translate["Recovery codes regenerated"] | default("Recovery codes regenerated")) | tojson }}, description: res.msg || '', type: 'success' });
           } else {
-            lila('toast', { title: 'Error', description: (res && res.msg) || 'Failed', type: 'error' });
+            lila('toast', { title: {{ (translate["error"] | default("Error")) | tojson }}, description: (res && res.msg) || {{ (translate["error_page_desc"] | default("The request could not be completed.")) | tojson }}, type: 'error' });
           }
         } catch (err) {
-          lila('toast', { title: 'Error', description: (err && err.data && err.data.msg) || err.message || 'Failed', type: 'error' });
+          lila('toast', { title: {{ (translate["error"] | default("Error")) | tojson }}, description: (err && err.data && err.data.msg) || err.message || {{ (translate["error_page_desc"] | default("The request could not be completed.")) | tojson }}, type: 'error' });
         }
       });
     }
@@ -281,13 +178,13 @@
         try {
           var res = await Http('/profile/2fa/disable', 'POST', payload);
           if (res && res.success) {
-            lila('toast', { title: '2FA Disabled', description: res.msg || 'Google Authenticator disabled.', type: 'success' });
+            lila('toast', { title: {{ (translate["Two-factor authentication disabled"] | default("Two-step verification is off")) | tojson }}, description: res.msg || '', type: 'success' });
             setTimeout(function () { window.location.reload(); }, 400);
           } else {
-            lila('toast', { title: 'Error', description: (res && res.msg) || 'Failed', type: 'error' });
+            lila('toast', { title: {{ (translate["error"] | default("Error")) | tojson }}, description: (res && res.msg) || {{ (translate["error_page_desc"] | default("The request could not be completed.")) | tojson }}, type: 'error' });
           }
         } catch (err) {
-          lila('toast', { title: 'Error', description: (err && err.data && err.data.msg) || err.message || 'Failed', type: 'error' });
+          lila('toast', { title: {{ (translate["error"] | default("Error")) | tojson }}, description: (err && err.data && err.data.msg) || err.message || {{ (translate["error_page_desc"] | default("The request could not be completed.")) | tojson }}, type: 'error' });
         }
       });
     }

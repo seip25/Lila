@@ -1,0 +1,16 @@
+{# Centered card of the sign-in pages. To use your own logo in all of them, copy this file to
+   resources/html/components/auth-card.jinja and change it there. #}
+<main class="min-h-screen flex flex-col items-center justify-center px-4 py-10">
+  <a href="/" class="flex items-center gap-2.5 mb-6 text-ink font-semibold">
+    <img src="{{ public('img/lila-128.webp') }}" alt="" width="28" height="28">
+    {{ brand | default(page_meta.site_name if page_meta else "") | default("Lila", true) }}
+  </a>
+  <div{{ attrs.merge("card w-full max-w-sm p-6 sm:p-8") }}>
+    <div class="mb-6">
+      <h1 class="text-xl font-bold tracking-tight text-ink text-balance">{{ title }}</h1>
+      {% if subtitle %}<p class="text-sm text-dim mt-1 text-pretty">{{ subtitle }}</p>{% endif %}
+    </div>
+    {{ slot }}
+  </div>
+  {% if slots.footer %}<div class="mt-6 text-sm text-dim text-center">{{ slots.footer }}</div>{% endif %}
+</main>

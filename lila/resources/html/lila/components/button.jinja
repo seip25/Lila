@@ -1,16 +1,16 @@
 {% set _variant = variant | default("primary") %}
 {% set _size = size | default("md") %}
 {% set _sizes = {
-  "sm": "px-3 py-1.5 text-xs",
+  "sm": "btn-sm",
   "md": "",
-  "lg": "px-6 py-3 text-base",
-  "icon": "p-2.5"
+  "lg": "btn-lg",
+  "icon": "btn-icon"
 } %}
 {% set _variants = {
   "primary": "btn btn-primary",
   "secondary": "btn btn-secondary",
   "outline": "btn btn-outline",
-  "ghost": "btn hover:bg-slate-100 dark:hover:bg-slate-800",
+  "ghost": "btn btn-ghost",
   "danger": "btn btn-danger",
   "error": "btn btn-error",
   "success": "btn btn-success",
@@ -18,7 +18,7 @@
   "info": "btn btn-info",
   "light": "btn btn-light",
   "dark": "btn btn-dark",
-  "link": "lila-link inline-flex items-center gap-1.5 font-semibold"
+  "link": "lila-link inline-flex items-center gap-1.5"
 } %}
 {% set _cls = (_variants.get(_variant, "btn btn-primary") ~ " " ~ _sizes.get(_size, "")).strip() %}
 {% if href is defined and href %}

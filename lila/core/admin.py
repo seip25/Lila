@@ -14,6 +14,7 @@ import asyncio
 import os
 import glob
 import datetime
+from html import escape
 from typing import List, Optional, Any
 
 from sqlalchemy import Column, Integer, String, TIMESTAMP, func, select
@@ -36,6 +37,8 @@ from lila.core.base_model import BaseModel
 from lila.core.config import ENV_CONFIG
 from lila.core.debug import get_system_metrics
 from lila.core.security import get_client_ip
+from lila.core.icons import icon
+from lila.core.translate import Translate
 from lila.core.two_factor import TwoFactor
 
 try:
@@ -132,56 +135,46 @@ def _admin_issuer() -> str:
     return f"{project} Admin"
 
 
+def admin_nav(models: Optional[list] = None, request: Optional[Request] = None, prefix: str = "/admin") -> List[dict]:
+    """Items of the side menu, as ``<x-app-shell :nav="...">`` takes them."""
+    base = "/" + prefix.strip("/")
+    current_path = request.url.path if request else base
+
+    def _item(path: str, label: str, name: str) -> dict:
+        # Exact match, or a sub-page of a model ("/admin/users/3"), never a
+        # prefix of another name ("/admin/user" must not match "/admin/users").
+        active = current_path == path or (path != base and current_path.startswith(path + "/"))
+        return {"href": path, "label": label, "icon": name, "active": active}
+
+    items: List[dict] = [_item(base, Translate.t("overview", request=request, default="Overview"), "grid")]
+    if models:
+        items.append({"section": Translate.t("data", request=request, default="Data")})
+        for model in models:
+            name = model.__name__
+            items.append(_item(f"{base}/{pluralize(name)}", name, "users" if name == "User" else "database"))
+    return items
+
+
 def render_admin_menu(
     models: Optional[list] = None,
     request: Optional[Request] = None,
     prefix: str = "/admin",
 ) -> str:
-    """Renders the persistent Admin sidebar."""
-    models = models or []
+    """The side menu as HTML, for admin templates copied to a project before Lila 2.4."""
     base = "/" + prefix.strip("/")
-    current_path = request.url.path if request else base
-
-    def _link(path: str, label: str, icon: str) -> str:
-        # Exact match, or a sub-page of a model ("/admin/users/3"), never a
-        # prefix of another name ("/admin/user" must not match "/admin/users").
-        active = current_path == path or (path != base and current_path.startswith(path + "/"))
-        cls_name = (
-            "flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-sm font-semibold transition-all "
-            + ("bg-lila-700 text-white dark:bg-lila-300 dark:text-[#140a24] shadow-sm" if active
-               else "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100")
-        )
-        current = ' aria-current="page"' if active else ""
-        return f'<a href="{path}" class="{cls_name}"{current}><span>{icon}</span> <span>{label}</span></a>'
-
-    nav_links = [_link(base, "Dashboard", "📊")]
-    if models:
-        nav_links.append('<div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 px-3 pt-4 pb-1">Data Models</div>')
-        for model in models:
-            name = model.__name__
-            nav_links.append(_link(f"{base}/{pluralize(name)}", name, "📁"))
-
-    nav_links.append('<div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 px-3 pt-4 pb-1">System</div>')
-    nav_links.append(
-        f'<button type="button" data-action="{base}/logout" data-method="POST" '
-        f'data-redirect="{base}/login" '
-        f'class="w-full text-left flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-sm font-semibold '
-        f'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/20 transition-all cursor-pointer">'
-        f'<span>🚪</span> <span>Sign Out</span></button>'
-    )
+    links = []
+    for item in admin_nav(models, request, prefix):
+        if "section" in item:
+            links.append(f'<p class="px-3 pt-5 pb-1.5 text-xs font-medium text-dim">{escape(item["section"])}</p>')
+            continue
+        current = ' aria-current="page"' if item["active"] else ""
+        links.append(f'<a href="{escape(item["href"])}" class="nav-link"{current}>{icon(item["icon"])}<span>{escape(item["label"])}</span></a>')
+    sign_out = escape(Translate.t("logout", request=request, default="Log Out"))
     return (
-        # The templates wrap this in <aside id="admin-sidebar" data-persist="true">;
-        # a nested element with the same id/persist flag confused the SPA swap.
-        '<div class="admin-menu w-full md:w-64 flex-shrink-0 p-4 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 min-h-screen flex flex-col justify-between">'
-        '<div>'
-        '<div class="flex items-center gap-3 px-3 py-3 mb-6 border-b border-slate-100 dark:border-slate-800">'
-        '<img src="/img/lila-128.webp" alt="Lila" class="w-8 h-8 rounded-lg shadow-sm">'
-        '<div><h4 class="font-extrabold text-slate-800 dark:text-slate-100 text-sm m-0">Lila Admin</h4>'
-        '<span class="text-[10px] text-slate-400 font-bold uppercase tracking-wider">v2.0 · 2FA</span></div>'
-        '</div>'
-        f'<nav class="flex flex-col gap-1">{"".join(nav_links)}</nav>'
-        '</div>'
-        '</div>'
+        '<div class="admin-menu card p-3">'
+        f'<nav class="flex flex-col gap-0.5">{"".join(links)}'
+        f'<button type="button" data-action="{base}/logout" data-method="POST" data-redirect="{base}/login" '
+        f'class="nav-link">{icon("log-out")}<span>{sign_out}</span></button></nav></div>'
     )
 
 
@@ -425,7 +418,7 @@ def admin_routes(
             "view": view,
             **props,
         }
-        return react_render(request, "Admin/Panel", payload, title=title, robots="noindex, nofollow")
+        return react_render(request, "Admin/Panel", payload, title=title, robots="noindex, nofollow", translations=True)
 
     async def _load_admin_2fa_status(request: Request) -> dict:
         admin_sess = getattr(request.state, "admin", None) or {}
@@ -453,12 +446,14 @@ def admin_routes(
     @router.get(f"{prefix}/login")
     async def admin_login_view(request: Request):
         if react:
-            return react_render(request, "Admin/Login", {"prefix": prefix}, title="Admin", robots="noindex, nofollow")
+            return react_render(request, "Admin/Login", {"prefix": prefix}, title="admin", robots="noindex, nofollow", translations=True)
         return render(
             request,
             "admin/login",
             context={"admin_prefix": prefix, "require_2fa": _is_2fa_required()},
             csrf=True,
+            title="admin",
+            robots="noindex, nofollow",
         )
 
     @router.post(f"{prefix}/login", csrf=True)
@@ -584,6 +579,8 @@ def admin_routes(
                 "qr_svg": qr_svg,
             },
             csrf=True,
+            title="admin",
+            robots="noindex, nofollow",
         )
 
     @router.post(f"{prefix}/login/2fa", csrf=True)
@@ -712,11 +709,12 @@ def admin_routes(
             "metrics": metrics,
             "cache_stats": metrics.get("cache", {}),
             "menu": menu_html,
+            "nav": admin_nav(models, request, prefix=prefix),
             "logs": _collect_logs(),
             "admin_prefix": prefix,
             "two_factor": twofa_status,
         }
-        return render(request, "admin/dashboard", context=context, csrf=True)
+        return render(request, "admin/dashboard", context=context, csrf=True, title="admin", robots="noindex, nofollow")
 
     @router.get(f"{prefix}/2fa/status")
     @admin_required(redirect_to=f"{prefix}/login")
@@ -875,10 +873,11 @@ def admin_routes(
                 "form_columns": form_columns,
                 "items_json": _jsonable(items),
                 "menu": render_admin_menu(models, request, prefix=prefix),
+                "nav": admin_nav(models, request, prefix=prefix),
                 "admin_prefix": prefix,
                 "soft_delete": supports_soft_delete,
             }
-            return render(request, "admin/model_table", context=context, csrf=True)
+            return render(request, "admin/model_table", context=context, csrf=True, title=f"{current_name} - Admin", robots="noindex, nofollow")
 
         @router.get(f"{prefix}/api/{current_plural}")
         @admin_required(redirect_to=f"{prefix}/login")

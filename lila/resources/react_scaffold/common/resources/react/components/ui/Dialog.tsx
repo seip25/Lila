@@ -1,5 +1,6 @@
 import { useEffect, useRef, type MouseEvent, type ReactNode, type SyntheticEvent } from "react";
 import { cn } from "./cn";
+import { Icon } from "./Icon";
 
 interface BaseProps {
   open: boolean;
@@ -35,12 +36,12 @@ function useDialog(open: boolean, onClose: () => void) {
 function Header({ title, description, onClose }: { title?: ReactNode; description?: ReactNode; onClose: () => void }) {
   if (!title && !description) return null;
   return (
-    <header className="flex items-start justify-between gap-4 border-b border-border px-6 py-4">
+    <header className="flex items-start justify-between gap-4 px-6 pt-5">
       <div>
         {title && <h2 className="card-title">{title}</h2>}
         {description && <p className="card-description">{description}</p>}
       </div>
-      <button type="button" onClick={onClose} className="btn-ghost btn-icon btn-sm" aria-label="Close">✕</button>
+      <button type="button" onClick={onClose} className="btn btn-ghost btn-icon -my-1 -mr-2 text-dim" aria-label="Close"><Icon name="x" className="h-5 w-5" /></button>
     </header>
   );
 }
@@ -53,22 +54,22 @@ export function Modal({ open, onClose, title, description, footer, size = "md", 
         <>
           <Header title={title} description={description} onClose={onClose} />
           <div className="px-6 py-5">{children}</div>
-          {footer && <footer className="flex justify-end gap-2 border-t border-border px-6 py-4">{footer}</footer>}
+          {footer && <footer className="flex justify-end gap-2 px-6 pb-5">{footer}</footer>}
         </>
       )}
     </dialog>
   );
 }
 
-export function Drawer({ open, onClose, title, description, footer, side = "right", className, children }: BaseProps & { side?: "left" | "right" | "top" | "bottom" }) {
+export function Drawer({ open, onClose, title, description, footer, side = "right", bare = false, className, children }: BaseProps & { side?: "left" | "right" | "top" | "bottom"; /** Without padding (menus). */ bare?: boolean }) {
   const dialog = useDialog(open, onClose);
   return (
     <dialog {...dialog} data-side={side} className={cn("lila-dialog lila-drawer", className)}>
       {open && (
         <div className="flex h-full flex-col">
           <Header title={title ?? " "} description={description} onClose={onClose} />
-          <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
-          {footer && <footer className="flex justify-end gap-2 border-t border-border px-6 py-4">{footer}</footer>}
+          {bare ? children : <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>}
+          {footer && <footer className="flex justify-end gap-2 px-6 pb-5">{footer}</footer>}
         </div>
       )}
     </dialog>

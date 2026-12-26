@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { cn } from "./cn";
+import { Icon } from "./Icon";
 
 type Theme = "light" | "dark";
 const KEY = "lila-theme"; // same key as lila-client.js: Jinja and React pages share the choice
@@ -35,8 +36,8 @@ export function useTheme() {
 export function ThemeToggle({ className }: { className?: string }) {
   const { isDark, toggleTheme } = useTheme();
   return (
-    <button type="button" onClick={toggleTheme} className={cn("btn-ghost btn-icon", className)} aria-label={isDark ? "Light mode" : "Dark mode"} title={isDark ? "Light mode" : "Dark mode"}>
-      {isDark ? "☀️" : "🌙"}
+    <button type="button" onClick={toggleTheme} className={cn("btn btn-ghost btn-icon text-dim", className)} aria-label={isDark ? "Light mode" : "Dark mode"} title={isDark ? "Light mode" : "Dark mode"}>
+      <Icon name={isDark ? "sun" : "moon"} className="h-[18px] w-[18px]" />
     </button>
   );
 }

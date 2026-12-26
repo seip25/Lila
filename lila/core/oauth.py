@@ -247,6 +247,14 @@ class OAuth:
         return items
 
     @classmethod
+    def configured_providers(cls) -> List[str]:
+        """Providers with their client id and secret in ``.env`` (Jinja: ``oauth_providers()``)."""
+        return [
+            name for name, conf in cls.PROVIDERS.items()
+            if ENV_CONFIG.get(conf["client_id_env"]) and ENV_CONFIG.get(conf["client_secret_env"])
+        ]
+
+    @classmethod
     def render_buttons(
         cls,
         providers: Optional[List[str]] = None,
@@ -264,15 +272,11 @@ class OAuth:
                 label_prefix = "Continue with"
         if providers is None:
             # Detect configured providers
-            active = []
-            for p, conf in cls.PROVIDERS.items():
-                if ENV_CONFIG.get(conf["client_id_env"]) and ENV_CONFIG.get(conf["client_secret_env"]):
-                    active.append(p)
-            providers = active or ["google", "github"]
+            providers = cls.configured_providers() or ["google", "github"]
 
         custom_icons = custom_icons or {}
         safe_prefix_label = _html.escape(str(label_prefix or "Continue with"))
-        html_parts = ['<div class="flex flex-col gap-2.5 w-full">']
+        html_parts = ['<div class="flex flex-col gap-2 w-full">']
 
         for p in providers:
             p_key = p.lower()
@@ -282,10 +286,7 @@ class OAuth:
 
             btn = (
                 f'<a href="{href}" data-no-router '
-                f'class="flex items-center justify-center gap-3 w-full px-4 py-2.5 rounded-xl border '
-                f'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 '
-                f'hover:bg-slate-50 dark:hover:bg-slate-800/80 font-semibold text-sm '
-                f'text-slate-700 dark:text-slate-200 transition-all shadow-sm cursor-pointer">'
+                f'class="btn btn-outline w-full">'
                 f'{icon_svg}<span>{safe_prefix_label} {name}</span></a>'
             )
             html_parts.append(btn)

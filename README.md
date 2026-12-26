@@ -190,10 +190,11 @@ Templates written for 2.0.0 with `{% extends %}` keep working unchanged.
 
 ### JinjaX-Style Components (`<x-*>`) & Flash Messages
 
-Lila includes 17 built-in HTML-tag components (`<x-card>`, `<x-alert>`, `<x-badge>`,
+Lila includes 21 built-in HTML-tag components (`<x-card>`, `<x-alert>`, `<x-badge>`,
 `<x-button>`, `<x-form>`, `<x-input>`, `<x-textarea>`, `<x-select>`, `<x-checkbox>`,
 `<x-datatable>`, `<x-carousel>`, `<x-pagination>`, `<x-modal>`, `<x-drawer>`,
-`<x-theme-toggle>`, `<x-spinner>`, `<x-skeleton>`) and lets you define your own
+`<x-theme-toggle>`, `<x-spinner>`, `<x-skeleton>`, `<x-icon>`, `<x-page-header>`,
+`<x-app-shell>`, `<x-auth-card>`) and lets you define your own
 in `resources/html/components/*.jinja`. Both `lila auth` and `lila crud` use them
 out of the box.
 
@@ -365,7 +366,7 @@ A UI kit is copied into `resources/react/components/ui` (your code, Lila's
 palette and `.btn-*`/`.card`/`.form-control` classes, dark mode shared with
 Jinja): `Button`, `Form` + `Input`/`Select`/`Textarea`/`Checkbox`/`SubmitButton`
 (422 errors per field), `Card`, `Badge`, `Modal`, `Drawer`, `Carousel`,
-`Toaster`/`toast`, `ThemeToggle`, `Skeleton`, `ProgressBar` and `DataTable`
+`Toaster`/`toast`, `ThemeToggle`, `Icon`, `PageHeader`, `AppShell`, `Skeleton`, `ProgressBar` and `DataTable`
 (local rows or `paginate_async` URLs). SPAs get `@lila/router`
 (`createRouter`, lazy `page()`, `LilaHead`) and `@lila/auth` (`AuthProvider`,
 `useAuth`, `RequireAuth roles=[...]`, `GuestOnly`) backed by `/api/auth/me`.

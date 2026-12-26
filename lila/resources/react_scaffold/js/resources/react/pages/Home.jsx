@@ -7,7 +7,7 @@ export default function Home({ framework, features = [] }) {
   return (
     <section className="space-y-6">
       <h1 className="text-4xl font-bold tracking-tight">{framework} + React</h1>
-      <p className="text-slate-600 dark:text-slate-300">
+      <p className="text-dim">
         Running as <strong>{desktop ? "desktop app" : "website"}</strong>. Edit{" "}
         <code>resources/react/pages/Home.jsx</code> and the page updates instantly (HMR).
       </p>

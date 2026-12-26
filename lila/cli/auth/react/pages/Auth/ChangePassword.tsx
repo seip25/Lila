@@ -9,9 +9,9 @@ export default function ChangePassword({ token }: { token: string }) {
   return (
     <AuthCard title={t("reset_password", "Reset password")}>
       {form.message ? (
-        <div className="space-y-4 text-center">
+        <div className="space-y-4">
           <p role="status" className="rounded-xl bg-success/10 px-4 py-2 text-sm text-success">{form.message}</p>
-          <Link href="/login" className="lila-link font-semibold">{t("sign_in", "Sign In")}</Link>
+          <Link href="/login" className="btn btn-primary w-full">{t("sign_in", "Sign In")}</Link>
         </div>
       ) : (
         <Form

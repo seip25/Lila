@@ -1,0 +1,76 @@
+{# Side menu + content, used by the admin panel and the user pages (a drawer on small screens).
+
+   <x-app-shell :nav="[{'href': '/dashboard', 'label': 'Home', 'icon': 'home'}, {'section': 'Sales'}, ...]"
+                :user="user.name" logout="/logout"> ... </x-app-shell>
+
+   nav     items: href, label, icon (see lila/core/icons.py), active (by default, the current path);
+           {"section": "Title"} starts a group.
+   user    name shown at the bottom; user-href links it (profile page).
+   logout  URL to sign out with a link; logout-action + logout-redirect use a POST button instead.
+   languages  list such as ["es", "en"]: links that change ?lang=.
+   To change the design in your project, copy this file to resources/html/components/app-shell.jinja. #}
+{% set _brand = brand | default(page_meta.site_name if page_meta else "") | default("Lila", true) %}
+{% set _path = request.url.path if request else "" %}
+{% set _out = translate["logout"] | default("Log Out") %}
+{% macro _menu() %}
+<nav class="flex-1 overflow-y-auto px-3 py-2 flex flex-col gap-0.5" aria-label="{{ translate['menu'] | default('Menu') }}">
+  {% for item in nav | default([]) %}
+  {% if item.section is defined %}
+  <p class="px-3 pt-5 pb-1.5 text-xs font-medium text-dim">{{ item.section }}</p>
+  {% else %}
+  {% set _on = item.active if item.active is defined else item.href == _path %}
+  <a href="{{ item.href }}" class="nav-link"{% if _on %} aria-current="page"{% endif %}{% if item.no_router %} data-no-router{% endif %}>{{ icon(item.icon | default("chevron-right"), "w-[18px] h-[18px]") }}<span class="truncate">{{ item.label }}</span></a>
+  {% endif %}
+  {% endfor %}
+  {{ slots.menu }}
+</nav>
+<div class="px-3 py-3 border-t border-line flex flex-col gap-0.5">
+  {% if languages is defined and languages %}
+  <div class="flex items-center gap-1 px-3 pb-2 text-xs text-dim">
+    {{ icon("globe", "w-3.5 h-3.5 mr-1") }}
+    {% for code in languages %}
+    <a href="?lang={{ code }}" hreflang="{{ code }}" class="px-1.5 py-1 rounded-md uppercase hover:bg-soft hover:text-ink{{ ' font-semibold text-ink' if code == lang else '' }}"{% if code == lang %} aria-current="true"{% endif %}>{{ code }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if user is defined and user %}
+  <{{ "a" if user_href else "div" }}{% if user_href %} href="{{ user_href }}"{% endif %} class="flex items-center gap-3 px-3 py-2 rounded-[0.625rem] text-sm{{ ' hover:bg-soft' if user_href else '' }}">
+    <span class="grid place-items-center w-7 h-7 rounded-full bg-soft text-xs font-semibold text-ink shrink-0" aria-hidden="true">{{ (user | string | trim)[:1] | upper }}</span>
+    <span class="truncate font-medium text-ink">{{ user }}</span>
+  </{{ "a" if user_href else "div" }}>
+  {% endif %}
+  {% if logout_action is defined and logout_action %}
+  <button type="button" class="nav-link" data-action="{{ logout_action }}" data-method="POST" data-redirect="{{ logout_redirect | default('/') }}">{{ icon("log-out", "w-[18px] h-[18px]") }}{{ _out }}</button>
+  {% elif logout is defined and logout %}
+  <a href="{{ logout }}" class="nav-link" data-no-router>{{ icon("log-out", "w-[18px] h-[18px]") }}{{ _out }}</a>
+  {% endif %}
+</div>
+{% endmacro %}
+<div{{ attrs.merge("min-h-screen lg:grid lg:grid-cols-[15.5rem_minmax(0,1fr)]") }}>
+  <aside class="hidden lg:flex flex-col sticky top-0 h-screen bg-surface border-r border-line">
+    <div class="flex items-center justify-between gap-2 px-5 h-16 shrink-0">
+      <a href="{{ home | default('/') }}" class="flex items-center gap-2.5 min-w-0 font-semibold text-ink">
+        <img src="{{ public('img/lila-128.webp') }}" alt="" width="24" height="24"><span class="truncate">{{ _brand }}</span>
+      </a>
+      <x-theme-toggle />
+    </div>
+    {{ _menu() }}
+  </aside>
+
+  <header class="lg:hidden sticky top-0 z-40 flex items-center gap-2 h-14 px-3 bg-surface border-b border-line">
+    <button type="button" class="btn btn-ghost btn-icon text-ink" data-drawer="#app-menu" aria-expanded="false" aria-label="{{ translate['menu'] | default('Menu') }}">{{ icon("menu", "w-5 h-5") }}</button>
+    <a href="{{ home | default('/') }}" class="flex-1 truncate font-semibold text-ink">{{ _brand }}</a>
+    <x-theme-toggle />
+  </header>
+  <div id="app-menu" data-drawer-panel data-orientation="left" data-size="17rem" aria-label="{{ translate['menu'] | default('Menu') }}" class="lg:hidden bg-surface flex flex-col">
+    <div class="flex items-center justify-between px-5 h-14 shrink-0">
+      <span class="truncate font-semibold text-ink">{{ _brand }}</span>
+      <button type="button" class="btn btn-ghost btn-icon text-dim" data-drawer-close aria-label="{{ translate['close'] | default('Close') }}">{{ icon("x", "w-5 h-5") }}</button>
+    </div>
+    {{ _menu() }}
+  </div>
+
+  <main class="w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-10 flex flex-col gap-6">
+    {{ slot }}
+  </main>
+</div>

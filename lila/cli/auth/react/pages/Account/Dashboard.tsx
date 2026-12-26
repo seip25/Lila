@@ -6,12 +6,10 @@ import { useT } from "@lila";
 // /view
 import type { ReactElement } from "react";
 import AppShell from "../../components/AppShell";
+import { PageHeader } from "../../components/ui/PageHeader";
 import type { SessionUser } from "../../components/Auth";
 // view:profile
 import { Badge, Card } from "../../components/ui";
-// /view
-// view:!profile
-import { Card } from "../../components/ui";
 // /view
 
 // view:profile
@@ -38,19 +36,14 @@ export default function Dashboard({
   const enabled = Boolean(two_factor?.enabled);
   // /view
   return (
-    <div className="space-y-6">
-      <Card>
-        <h1 className="mb-2 text-3xl font-black tracking-tight">
-          {t("welcome", "Welcome")}, {user.name}!
-        </h1>
-        <p className="text-sm text-muted-foreground">{user.email}</p>
-      </Card>
+    <>
+      <PageHeader title={`${t("welcome", "Welcome")}, ${user.name}`} subtitle={user.email} />
 
       {/* view:profile */}
       <Card
         title={
           <span className="flex items-center gap-2">
-            <span>🔐 {t("two_factor_auth", "Google Authenticator (2FA)")}</span>
+            {t("two_factor_auth", "Two-step verification")}
             <Badge tone={enabled ? "success" : "warning"} soft>
               {enabled ? t("enabled", "Active") : t("disabled", "Off")}
             </Badge>
@@ -59,16 +52,16 @@ export default function Dashboard({
         description={
           enabled
             ? `${t("two_factor_active_desc", "Your account is protected with Google Authenticator.")} (${two_factor?.backup_codes_remaining ?? 0} ${t("recovery_codes_left", "recovery codes left")})`
-            : t("two_factor_off_desc", "Add an extra layer of protection to your account with Google Authenticator.")
+            : t("two_factor_off_desc", "Scan a QR code with Google Authenticator to require a 6-digit code at sign-in.")
         }
         actions={
-          <Link href="/profile" className="btn-primary btn-sm">
-            {enabled ? t("manage_2fa", "Manage 2FA") : t("enable_2fa", "Enable 2FA")}
+          <Link href="/profile" className="btn btn-outline">
+            {enabled ? t("manage", "Manage") : t("activate", "Turn on")}
           </Link>
         }
       />
       {/* /view */}
-    </div>
+    </>
   );
 }
 

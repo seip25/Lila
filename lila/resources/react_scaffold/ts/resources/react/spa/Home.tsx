@@ -11,7 +11,7 @@ export default function Home() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-3xl font-black tracking-tight">Lila UI kit</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Lila UI kit</h1>
         <p className="text-muted-foreground">Edit <code>resources/react/components/ui</code>: the components are your code.</p>
       </div>
 

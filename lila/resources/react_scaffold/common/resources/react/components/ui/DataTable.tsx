@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { http, visit } from "@lila";
+import { http, useT, visit } from "@lila";
 import { Button } from "./Button";
 import { cn } from "./cn";
 import { Skeleton } from "./Feedback";
+import { Icon } from "./Icon";
 import { toast } from "./Toast";
 
 export interface Column<T> {
@@ -48,8 +49,6 @@ export interface DataTableProps<T> {
   className?: string;
 }
 
-const DEFAULT_LABELS = { search: "Search...", previous: "Previous", next: "Next", edit: "Edit", delete: "Delete", empty: "No records found", of: "of", rows: "rows" };
-
 function fill(pattern: string, row: any) {
   return pattern.replace(/:(\w+)/g, (_m, key) => encodeURIComponent(String(row?.[key] ?? "")));
 }
@@ -69,10 +68,15 @@ export function normalizeTableResponse<T>(body: any): { rows: T[]; total: number
 
 export function DataTable<T extends Record<string, any>>({
   rows, url, params, columns, rowKey = "id" as keyof T & string, searchable = true, pageSize = 10, pageSizes = [10, 25, 50],
-  defaultSort, onEdit, onDelete, confirmDelete = "Delete this record?", actions, onRowClick, empty, toolbar, caption,
+  defaultSort, onEdit, onDelete, confirmDelete: confirmText, actions, onRowClick, empty, toolbar, caption,
   refreshKey, labels: customLabels, className,
 }: DataTableProps<T>) {
-  const labels = { ...DEFAULT_LABELS, ...customLabels };
+  const t = useT();
+  const labels = {
+    search: t("search", "Search"), previous: t("previous", "Previous"), next: t("next", "Next"), edit: t("edit", "Edit"),
+    delete: t("delete", "Delete"), empty: t("no_data", "Nothing here yet."), of: t("of", "of"), rows: t("rows", "rows"), ...customLabels,
+  };
+  const confirmDelete = confirmText ?? t("confirm_delete", "Delete this record?");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState(defaultSort || null);
@@ -167,20 +171,23 @@ export function DataTable<T extends Record<string, any>>({
   }, [confirmDelete, onDelete, rowKey, url, labels.delete]);
 
   const hasActions = Boolean(onEdit || onDelete || actions);
-  const align = (a?: string) => (a === "right" ? "text-right" : a === "center" ? "text-center" : "");
+  const align = (a?: string) => (a === "right" ? "num" : a === "center" ? "text-center" : "");
 
   return (
-    <div className={cn("card overflow-hidden", className)}>
+    <div className={cn("flex flex-col gap-4", className)}>
       {(searchable || toolbar) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           {searchable && (
-            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={labels.search}
-              aria-label={labels.search} className="form-control max-w-xs py-2" />
+            <div className="relative w-full max-w-xs">
+              <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-dim" />
+              <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={labels.search}
+              aria-label={labels.search} className="form-control pl-9" />
+            </div>
           )}
           {toolbar && <div className="flex gap-2">{toolbar}</div>}
         </div>
       )}
-      <div className="overflow-x-auto">
+      <div className="card overflow-x-auto">
         <table className="table-lila">
           {caption && <caption className="sr-only">{caption}</caption>}
           <thead>
@@ -189,9 +196,9 @@ export function DataTable<T extends Record<string, any>>({
                 <th key={col.key} scope="col" className={cn(align(col.align), col.hideOnMobile && "hidden md:table-cell")}
                   aria-sort={sort?.key === col.key ? (sort.desc ? "descending" : "ascending") : undefined}>
                   {col.sortable ? (
-                    <button type="button" onClick={() => toggleSort(col.key)} className="inline-flex items-center gap-1 uppercase hover:text-primary">
+                    <button type="button" onClick={() => toggleSort(col.key)} className="inline-flex cursor-pointer items-center gap-1 hover:text-ink">
                       {col.label ?? col.key}
-                      <span aria-hidden="true">{sort?.key === col.key ? (sort.desc ? "↓" : "↑") : "↕"}</span>
+                      <span aria-hidden="true" className={sort?.key === col.key ? "text-lila" : "opacity-40"}>{sort?.key === col.key ? (sort.desc ? "↓" : "↑") : "↕"}</span>
                     </button>
                   ) : (col.label ?? col.key)}
                 </th>
@@ -237,16 +244,17 @@ export function DataTable<T extends Record<string, any>>({
           </tbody>
         </table>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
         <div className="flex items-center gap-2 text-muted-foreground">
-          <select value={perPage} onChange={(e) => { setPerPage(Number(e.target.value)); setPage(1); }} className="form-control w-auto py-1.5" aria-label={labels.rows}>
+          <select value={perPage} onChange={(e) => { setPerPage(Number(e.target.value)); setPage(1); }} className="form-control w-auto" aria-label={labels.rows}>
             {pageSizes.map((size) => <option key={size} value={size}>{size}</option>)}
           </select>
           <span>{total !== null ? `${total ? (page - 1) * perPage + 1 : 0}–${Math.min(page * perPage, total)} ${labels.of} ${total}` : `${labels.rows} ${page}`}</span>
         </div>
-        <div className="flex gap-2">
-          <Button size="sm" variant="outline" disabled={page <= 1 || loading} onClick={() => setPage((p) => p - 1)}>{labels.previous}</Button>
-          <Button size="sm" variant="outline" disabled={!hasNext || loading} onClick={() => setPage((p) => p + 1)}>{labels.next}</Button>
+        <div className="flex items-center gap-1">
+          <Button size="icon" variant="ghost" aria-label={labels.previous} disabled={page <= 1 || loading} onClick={() => setPage((p) => p - 1)}><Icon name="chevron-left" /></Button>
+          {pages !== null && <span className="px-2 tabular-nums text-dim">{page} / {pages}</span>}
+          <Button size="icon" variant="ghost" aria-label={labels.next} disabled={!hasNext || loading} onClick={() => setPage((p) => p + 1)}><Icon name="chevron-right" /></Button>
         </div>
       </div>
     </div>

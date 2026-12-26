@@ -1,52 +1,31 @@
-<main class="min-h-screen bg-bg-body dark:bg-bg-body-dark flex flex-col justify-center items-center px-4 py-12 transition-colors duration-300 font-sans">
-    <x-card class="w-full max-w-md p-8 shadow-lg">
-        <div class="flex flex-col items-center mb-6">
-            <img src="{{ public('img/lila-128.webp') }}" alt="Lila" width="48" height="48" class="bg-white p-1 rounded-2xl shadow-sm mb-2">
-            <h2 class="text-2xl font-black bg-gradient-to-r from-lila-800 via-lila-700 to-lila-500 dark:from-[#e5c2ff] dark:via-lila-300 dark:to-indigo-400 bg-clip-text text-transparent">
-                {{ translate['register'] | default('Create an Account') }}
-            </h2>
-            <p class="text-xs text-slate-400 mt-1">{{ translate['register_desc'] | default('Get started in seconds') }}</p>
-        </div>
+<x-auth-card :title="translate['register'] | default('Create an Account')" :subtitle="translate['register_desc'] | default('Get started in seconds')">
+    <x-form class="flex flex-col gap-4" id="register-form" action="/register" method="post"
+        :toast="translate['account_created'] | default('Account Created')"
+        :toast-error="translate['error'] | default('Error')"
+        redirect="/dashboard" :message="true">
+        <x-input type="text" id="name" name="name"
+            :label="translate['full_name'] | default('Full Name')" autocomplete="name" required />
+        <x-input type="email" id="email" name="email"
+            :label="translate['email'] | default('Email Address')"
+            placeholder="you@example.com" autocomplete="username" required />
+        <x-input type="password" id="password" name="password"
+            :label="translate['password'] | default('Password')" autocomplete="new-password" required password-toggle />
+        <x-input type="password" id="password_2" name="password_2"
+            :label="translate['confirm_password'] | default('Confirm Password')"
+            autocomplete="new-password" required match="password"
+            :match-message="translate['passwords not match'] | default('Passwords do not match')" />
 
-        <!-- OAuth Providers -->
-        <div class="space-y-2 mb-6">
-            {{ oauth_buttons(label_prefix=translate['sign_up_with'] | default('Sign up with')) | safe }}
-        </div>
+        <x-button type="submit" class="w-full">{{ translate['register'] | default('Register') }}</x-button>
+    </x-form>
 
-        <div class="relative flex items-center justify-center my-6">
-            <div class="border-t border-slate-200 dark:border-slate-800 w-full"></div>
-            <span class="bg-surface dark:bg-surface-dark px-3 text-xs uppercase text-slate-400 font-bold tracking-wider absolute">
-                {{ translate['or_with_email'] | default('Or with email') }}
-            </span>
-        </div>
+    {# Google, GitHub and Discord appear when their keys are in .env #}
+    {% if oauth_providers() %}
+    <div class="flex items-center gap-3 my-5 text-sm text-dim before:flex-1 before:h-px before:bg-line after:flex-1 after:h-px after:bg-line">{{ translate['or'] | default('or') }}</div>
+    {{ oauth_buttons(label_prefix=translate['sign_up_with'] | default('Sign up with')) }}
+    {% endif %}
 
-        <x-form id="register-form" action="/register" method="post"
-            :toast="translate['account_created'] | default('Account Created')"
-            :toast-error="translate['error'] | default('Error')"
-            redirect="/dashboard" :message="true">
-            <x-input type="text" id="name" name="name"
-                :label="translate['full_name'] | default(translate['name'] | default('Full Name'))"
-                placeholder="Alex Rivera" required />
-            <x-input type="email" id="email" name="email"
-                :label="translate['email'] | default('Email Address')"
-                placeholder="you@example.com" required />
-            <x-input type="password" id="password" name="password"
-                :label="translate['password'] | default('Password')"
-                placeholder="••••••••" required password-toggle />
-            <x-input type="password" id="password_2" name="password_2"
-                :label="translate['confirm_password'] | default('Confirm Password')"
-                placeholder="••••••••" required match="password"
-                :match-message="translate['passwords not match'] | default('Passwords do not match')" />
-
-            <x-button type="submit" variant="primary" class="w-full py-2.5 text-sm shadow-md mt-2">
-                {{ translate['register'] | default('Register') }}
-            </x-button>
-
-            <div class="text-center pt-3 border-t border-slate-100 dark:border-slate-800 mt-4">
-                <p class="text-xs text-slate-500">
-                    {{ translate['already_have_account'] | default('Already have an account?') }} <a href="/login" class="text-lila-700 dark:text-lila-300 font-semibold hover:underline">{{ translate['sign_in'] | default(translate['login'] | default('Sign in')) }}</a>
-                </p>
-            </div>
-        </x-form>
-    </x-card>
-</main>
+    <x-slot name="footer">
+        {{ translate['already_have_account'] | default('Already have an account?') }}
+        <a href="/login" class="lila-link">{{ translate['sign_in'] | default('Sign in') }}</a>
+    </x-slot>
+</x-auth-card>

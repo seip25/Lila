@@ -1,4 +1,3 @@
-<button type="button" data-toggle="theme" aria-label="{{ label | default('Toggle color theme') }}"{{ attrs.merge("btn btn-outline p-2 rounded-xl") }}>
-  <span class="dark:hidden" aria-hidden="true">🌙</span>
-  <span class="hidden dark:inline" aria-hidden="true">☀️</span>
+<button type="button" data-toggle="theme" aria-label="{{ label | default(translate['toggle_theme'] if translate and translate['toggle_theme'] else 'Toggle color theme') }}"{{ attrs.merge("btn btn-ghost btn-icon text-dim") }}>
+  {{ icon("moon", "w-[18px] h-[18px] dark:hidden") }}{{ icon("sun", "w-[18px] h-[18px] hidden dark:block") }}
 </button>

@@ -33,6 +33,11 @@ export default function Login({
             ? `${t("enter_authenticator_code", "Enter the 6-digit code from Google Authenticator or a recovery code")} (${pendingEmail})`
             : t("enter_authenticator_code", "Enter the 6-digit code from Google Authenticator or a recovery code")
         }
+        footer={
+          <button type="button" className="lila-link" onClick={() => setStep2fa(false)}>
+            {t("back_to_login", "Back to sign in")}
+          </button>
+        }
       >
         <Form action="/login/2fa" initial={{ code: "" }} redirect={nextUrl("/dashboard")}>
           <Input
@@ -41,26 +46,29 @@ export default function Login({
             required
             autoComplete="one-time-code"
             placeholder="123456"
+            className="font-mono tracking-widest"
           />
           <SubmitButton loadingText={t("verifying", "Verifying...")}>
             {t("verify", "Verify & Sign In")}
           </SubmitButton>
-          <p className="border-t border-border pt-3 text-center text-xs text-muted-foreground">
-            <button
-              type="button"
-              className="lila-link font-semibold"
-              onClick={() => setStep2fa(false)}
-            >
-              &larr; {t("back_to_login", "Back to sign in")}
-            </button>
-          </p>
         </Form>
       </AuthCard>
     );
   }
 
   return (
-    <AuthCard title={t("login", "Welcome Back")} subtitle={t("sign_in_desc", "Sign in to your account")}>
+    <AuthCard
+      title={t("login", "Welcome Back")}
+      subtitle={t("sign_in_desc", "Sign in to your account")}
+      // view:register
+      footer={
+        <>
+          {t("dont_have_account", "Don't have an account?")}{" "}
+          <Link href="/register" className="lila-link">{t("create account", "Create account")}</Link>
+        </>
+      }
+      // /view
+    >
       <OAuthButtons providers={providers} />
       <Form
         action="/login"
@@ -78,7 +86,7 @@ export default function Login({
           type="email"
           label={t("email", "Email Address")}
           required
-          autoComplete="email"
+          autoComplete="username"
           placeholder="you@example.com"
           onChange={(e: any) => setPendingEmail(e.target.value)}
         />
@@ -88,18 +96,11 @@ export default function Login({
           label={t("password", "Password")}
           required
           autoComplete="current-password"
-          placeholder="••••••••"
           // view:password
-          aside={<Link href="/forgot-password" className="lila-link text-xs">{t("forgot your password", "Forgot password?")}</Link>}
+          aside={<Link href="/forgot-password" className="lila-link text-sm">{t("forgot your password", "Forgot password?")}</Link>}
           // /view
         />
         <SubmitButton loadingText={t("loading", "Loading...")}>{t("sign_in", "Sign In")}</SubmitButton>
-        {/* view:register */}
-        <p className="border-t border-border pt-3 text-center text-xs text-muted-foreground">
-          {t("dont_have_account", "Don't have an account?")}{" "}
-          <Link href="/register" className="lila-link font-semibold">{t("create account", "Create account")}</Link>
-        </p>
-        {/* /view */}
       </Form>
     </AuthCard>
   );

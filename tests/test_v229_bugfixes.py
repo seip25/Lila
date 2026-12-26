@@ -72,12 +72,12 @@ class ComponentTitleTests(unittest.TestCase):
     def test_title_is_a_prop_when_the_component_uses_it(self):
         html = self.client.get("/titles").text
         card = self._section(html, "card")
-        self.assertIn(">Report</h3>", card)
+        self.assertIn(">Report</h2>", card)
         self.assertNotIn('title="Report"', card)
         modal = html[html.index('<div id="modal">'):html.index("</dialog>")]
-        self.assertIn(">Confirm</h3>", modal)
+        self.assertIn(">Confirm</h2>", modal)
         self.assertNotIn('title="Confirm"', modal)
-        self.assertIn(">Ana</h3>", self._section(html, "dyn"))
+        self.assertIn(">Ana</h2>", self._section(html, "dyn"))
 
     def test_title_stays_an_html_attribute_otherwise(self):
         html = self.client.get("/titles").text

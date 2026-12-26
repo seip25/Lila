@@ -1,10 +1,11 @@
 import {
-  createContext, useContext, useId, type FormEvent, type FormHTMLAttributes, type InputHTMLAttributes, type ReactNode,
+  createContext, useContext, useId, useState, type FormEvent, type FormHTMLAttributes, type InputHTMLAttributes, type ReactNode,
   type SelectHTMLAttributes, type TextareaHTMLAttributes,
 } from "react";
-import { useForm, type HttpError, type SubmitOptions } from "@lila";
+import { useForm, useT, type HttpError, type SubmitOptions } from "@lila";
 import { Button, type ButtonProps } from "./Button";
 import { cn } from "./cn";
+import { Icon } from "./Icon";
 import { toast } from "./Toast";
 
 type FormApi = ReturnType<typeof useForm<Record<string, any>>>;
@@ -116,13 +117,25 @@ function Chrome({ id, label, hint, error, aside, wrapperClassName, children }: F
 }
 
 export function Input({ label, hint, error, aside, wrapperClassName, className, name, id, ...props }: InputHTMLAttributes<HTMLInputElement> & FieldChrome) {
+  const t = useT();
+  const [shown, setShown] = useState(false);
+  const password = props.type === "password";
   const auto = useId();
   const { bound, error: message } = useBinding(name, error);
   const fieldId = id || (bound?.id as string) || auto;
   return (
     <Chrome id={fieldId} label={label} hint={hint} error={message} aside={aside} wrapperClassName={wrapperClassName}>
-      <input name={name} {...(bound || {})} id={fieldId} className={cn("form-control", className)}
-        aria-invalid={message ? true : undefined} aria-describedby={message ? `${fieldId}-error` : undefined} {...props} />
+      <div className="relative">
+        <input name={name} {...(bound || {})} id={fieldId} className={cn("form-control", password && "pr-11", className)}
+          aria-invalid={message ? true : undefined} aria-describedby={message ? `${fieldId}-error` : undefined} {...props}
+          type={password && shown ? "text" : props.type} />
+        {password && (
+          <button type="button" onClick={() => setShown((v) => !v)} aria-label={t("show_password", "Show password")} aria-pressed={shown}
+            className="btn btn-ghost btn-icon absolute right-0.5 top-1/2 -translate-y-1/2 text-dim">
+            <Icon name={shown ? "eye-off" : "eye"} />
+          </button>
+        )}
+      </div>
     </Chrome>
   );
 }
@@ -176,11 +189,11 @@ export function Checkbox({ label, hint, error, wrapperClassName, name, id, ...pr
   );
 }
 
-/** Submit button bound to the nearest <Form> (spinner while sending). */
+/** Submit button bound to the nearest <Form> (spinner while sending). Full width unless className has a w-*. */
 export function SubmitButton({ children, className, ...props }: ButtonProps) {
   const form = useContext(FormContext);
   return (
-    <Button type="submit" loading={form?.processing} className={cn("w-full", className)} {...props}>
+    <Button type="submit" loading={form?.processing} className={cn(!/(^|\s)w-/.test(className || "") && "w-full", className)} {...props}>
       {children}
     </Button>
   );

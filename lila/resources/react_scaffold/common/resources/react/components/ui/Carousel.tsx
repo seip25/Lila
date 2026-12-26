@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "./cn";
+import { Icon } from "./Icon";
 
 export interface Slide {
   title?: ReactNode;
@@ -70,8 +71,8 @@ export function Carousel({ slides, autoplay = 0, loop = true, arrows = true, ind
       </div>
       {arrows && slides.length > 1 && (
         <>
-          <button type="button" onClick={() => go(index - 1)} className="btn-light btn-icon btn-sm absolute left-2 top-1/2 -translate-y-1/2 rounded-full" aria-label="Previous">‹</button>
-          <button type="button" onClick={() => go(index + 1)} className="btn-light btn-icon btn-sm absolute right-2 top-1/2 -translate-y-1/2 rounded-full" aria-label="Next">›</button>
+          <button type="button" onClick={() => go(index - 1)} className="btn btn-light btn-icon absolute left-2 top-1/2 -translate-y-1/2 rounded-full" aria-label="Previous"><Icon name="chevron-left" /></button>
+          <button type="button" onClick={() => go(index + 1)} className="btn btn-light btn-icon absolute right-2 top-1/2 -translate-y-1/2 rounded-full" aria-label="Next"><Icon name="chevron-right" /></button>
         </>
       )}
       {indicators && slides.length > 1 && (

@@ -6,14 +6,12 @@ import { AuthCard } from "../../components/Auth";
 export default function ForgotPassword() {
   const t = useT();
   return (
-    <AuthCard title={t("recover_password", "Recover password")} subtitle={t("forgot_instruction", "We will email you a reset link")}>
+    <AuthCard title={t("recover_password", "Recover password")} subtitle={t("forgot_instruction", "We will email you a reset link")}
+      footer={<Link href="/login" className="lila-link">{t("back_to_login", "Back to sign in")}</Link>}>
       <Form action="/forgot-password" initial={{ email: "" }} reset>
         <FormMessage />
         <Input name="email" type="email" label={t("email", "Email Address")} required autoComplete="email" />
         <SubmitButton loadingText={t("loading", "Loading...")}>{t("send", "Send")}</SubmitButton>
-        <p className="text-center text-xs">
-          <Link href="/login" className="lila-link font-semibold">{t("sign_in", "Sign In")}</Link>
-        </p>
       </Form>
     </AuthCard>
   );

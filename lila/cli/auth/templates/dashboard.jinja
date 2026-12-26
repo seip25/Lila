@@ -1,99 +1,34 @@
-<div
-    class="min-h-screen bg-bg-body dark:bg-bg-body-dark text-slate-800 dark:text-slate-200 transition-colors duration-300 font-sans flex flex-col">
-    <!-- Header -->
-    <header
-        class="bg-surface dark:bg-surface-dark border-b border-slate-200 dark:border-slate-800 shadow-sm py-4 sticky top-0 z-50">
-        <div class="max-w-7xl mx-auto px-4 flex justify-between items-center">
-            <h3>
-                <a href="/dashboard"
-                    class="text-2xl font-black bg-gradient-to-r from-lila-800 via-lila-700 to-lila-500 dark:from-[#e5c2ff] dark:via-lila-300 dark:to-indigo-400 bg-clip-text text-transparent">Lila</a>
-            </h3>
-            <div class="flex items-center gap-2">
-                <x-badge color="lila">{{ user.name }}</x-badge>
-                <x-theme-toggle />
-            </div>
-        </div>
-    </header>
+<x-user-shell :user="user">
+    <x-page-header :title="(translate['welcome'] | default('Welcome')) ~ ', ' ~ user.name" :subtitle="user.email" />
 
-    <!-- Main Container -->
-    <div class="max-w-7xl w-full mx-auto px-4 py-8 flex-1 grid grid-cols-1 md:grid-cols-4 gap-8">
-        <!-- Sidebar Menu -->
-        <aside class="md:col-span-1 flex flex-col gap-2">
-            <x-card class="p-4 space-y-1">
-                <h4 class="text-xs font-black uppercase text-slate-400 px-3 mb-2 tracking-wider">{{ translate['menu'] | default('Menu') }}</h4>
-
-                <a href="/dashboard"
-                    class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-bold bg-lila-700 text-white dark:bg-lila-300 dark:text-[#140a24] shadow-sm transition-all">
-                    <span>🏠</span> {{ translate['home'] | default('Home') }}
-                </a>
-                {# view:profile #}
-                <a href="/profile"
-                    class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-lila-700 dark:hover:text-lila-300 transition-all">
-                    <span>👤</span> {{ user.name }}
-                </a>
-                {# /view #}
-                <a href="?lang=es"
-                    class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 transition-all">
-                    <span>🇪🇸</span> Español (Esp)
-                </a>
-                <a href="?lang=en"
-                    class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 transition-all">
-                    <span>🇺🇸</span> English (US)
-                </a>
-                <a href="?lang=pt"
-                    class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 transition-all">
-                    <span>🇧🇷</span> Português (BR)
-                </a>
-
-                <hr class="border-slate-200 dark:border-slate-800 my-2" />
-
-                <x-button href="/logout" variant="secondary" size="sm" no-router class="w-full justify-center">
-                    {{ translate['logout'] | default('Log Out') }}
-                </x-button>
-            </x-card>
-        </aside>
-
-        <!-- Main Content -->
-        <main class="md:col-span-3 flex flex-col gap-6">
-            <x-card class="p-8">
-                <h3 class="text-3xl font-black text-slate-800 dark:text-slate-100 tracking-tight mb-2">
-                    {{ translate['welcome'] | default('Welcome') }}, {{ user.name }}!
-                </h3>
-                <p class="text-sm text-slate-500 dark:text-slate-400">{{ user.email }}</p>
-            </x-card>
-
-            {# view:profile #}
-            <!-- Account Security / Google Authenticator 2FA Status -->
-            <x-card class="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    {# view:profile #}
+    <x-card>
+        <div class="flex flex-wrap items-center justify-between gap-4">
+            <div class="flex items-start gap-3 min-w-0 flex-1 basis-72">
+                <x-icon name="shield" class="w-5 h-5 mt-0.5 text-lila" />
                 <div>
-                    <div class="flex items-center gap-2">
-                        <h4 class="text-base font-bold text-slate-800 dark:text-slate-100">
-                            🔐 {{ translate['two_factor_auth'] | default('Two-Factor Authentication (Google Authenticator)') }}
-                        </h4>
+                    <h2 class="text-base font-semibold flex flex-wrap items-center gap-2">
+                        {{ translate['two_factor_auth'] | default('Two-step verification') }}
                         {% if two_factor and two_factor.enabled %}
                         <x-badge color="success">{{ translate['enabled'] | default('Active') }}</x-badge>
                         {% else %}
                         <x-badge color="warning">{{ translate['disabled'] | default('Off') }}</x-badge>
                         {% endif %}
-                    </div>
-                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    </h2>
+                    <p class="text-dim mt-1">
                         {% if two_factor and two_factor.enabled %}
-                            {{ translate['two_factor_active_desc'] | default('Your account is protected with Google Authenticator.') }}
-                            ({{ two_factor.backup_codes_remaining | default(0) }} {{ translate['recovery_codes_left'] | default('recovery codes left') }})
+                        {{ translate['two_factor_active_desc'] | default('Your account is protected with Google Authenticator.') }}
+                        ({{ two_factor.backup_codes_remaining | default(0) }} {{ translate['recovery_codes_left'] | default('recovery codes left') }})
                         {% else %}
-                            {{ translate['two_factor_off_desc'] | default('Add an extra layer of protection to your account with Google Authenticator.') }}
+                        {{ translate['two_factor_off_desc'] | default('Scan a QR code with Google Authenticator to require a 6-digit code at sign-in.') }}
                         {% endif %}
                     </p>
                 </div>
-                <a href="/profile#security-2fa" class="btn btn-primary text-xs px-4 py-2 text-center flex-shrink-0">
-                    {% if two_factor and two_factor.enabled %}
-                        {{ translate['manage_2fa'] | default('Manage 2FA') }}
-                    {% else %}
-                        {{ translate['enable_2fa'] | default('Enable 2FA') }}
-                    {% endif %}
-                </a>
-            </x-card>
-            {# /view #}
-        </main>
-    </div>
-</div>
+            </div>
+            <x-button href="/profile#security-2fa" variant="outline">
+                {% if two_factor and two_factor.enabled %}{{ translate['manage'] | default('Manage') }}{% else %}{{ translate['activate'] | default('Activate') }}{% endif %}
+            </x-button>
+        </div>
+    </x-card>
+    {# /view #}
+</x-user-shell>

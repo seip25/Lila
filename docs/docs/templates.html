@@ -806,13 +806,14 @@ async def contact_submit(request: Request):
 
       <h3 class="mt-8 text-2xl font-semibold">JinjaX-Style Components &amp; Flash Messages</h3>
       <p>
-        Create reusable templates in <code>resources/html/components/</code> (or use Lila's 17 built-in components:
+        Create reusable templates in <code>resources/html/components/</code> (or use Lila's 21 built-in components:
         <code>&lt;x-card&gt;</code>, <code>&lt;x-alert&gt;</code>, <code>&lt;x-badge&gt;</code>,
         <code>&lt;x-button&gt;</code>, <code>&lt;x-form&gt;</code>, <code>&lt;x-input&gt;</code>,
         <code>&lt;x-textarea&gt;</code>, <code>&lt;x-select&gt;</code>, <code>&lt;x-checkbox&gt;</code>,
         <code>&lt;x-datatable&gt;</code>, <code>&lt;x-carousel&gt;</code>, <code>&lt;x-pagination&gt;</code>,
         <code>&lt;x-modal&gt;</code>, <code>&lt;x-drawer&gt;</code>, <code>&lt;x-theme-toggle&gt;</code>,
-        <code>&lt;x-spinner&gt;</code>, and <code>&lt;x-skeleton&gt;</code>) and invoke them
+        <code>&lt;x-spinner&gt;</code>, <code>&lt;x-skeleton&gt;</code>, <code>&lt;x-icon&gt;</code>,
+        <code>&lt;x-page-header&gt;</code>, <code>&lt;x-app-shell&gt;</code> and <code>&lt;x-auth-card&gt;</code>) and invoke them
         as HTML tags with <code>:prop="expr"</code>, <code>attrs.merge("...")</code>, default <code>{{ slot }}</code>,
         and named <code>&lt;x-slot name="footer"&gt;</code> blocks. Both <code>lila auth</code> and <code>lila crud</code>
         generate Jinja templates using these components by default.
@@ -830,13 +831,28 @@ async def contact_submit(request: Request):
     &lt;x-button action="/api/users/1" method="DELETE" confirm="Delete user?" variant="danger" size="sm"&gt;Delete&lt;/x-button&gt;
   &lt;/x-slot&gt;
 &lt;/x-card&gt;</code></pre>
+      <p>A page with a side menu, which becomes a drawer on phones:</p>
+      <pre><code class="language-html">&lt;x-app-shell :nav="[
+    {'href': '/dashboard', 'label': 'Home', 'icon': 'home'},
+    {'section': 'Sales'},
+    {'href': '/clients', 'label': 'Clients', 'icon': 'users'},
+  ]" :user="user.name" logout="/logout"&gt;
+  &lt;x-page-header title="Clients"&gt;
+    &lt;x-button href="/clients/new"&gt;&lt;x-icon name="plus" /&gt;New client&lt;/x-button&gt;
+  &lt;/x-page-header&gt;
+  &lt;p class="text-dim"&gt;...&lt;/p&gt;
+&lt;/x-app-shell&gt;</code></pre>
+      <p>
+        <code>text-ink</code>, <code>text-dim</code>, <code>border-line</code>, <code>bg-soft</code> and
+        <code>bg-surface</code> change with the light and dark theme by themselves.
+      </p>
       <p>
         A custom component in <code>resources/html/components/stat_card.jinja</code> receives passed props,
         <code>attrs</code>, <code>slot</code>, and <code>slots</code>:
       </p>
       <pre><code class="language-html">&lt;!-- resources/html/components/stat_card.jinja --&gt;
 &lt;div{{ attrs.merge("rounded-xl border p-4 bg-surface") }}&gt;
-  &lt;p class="text-xs text-slate-500"&gt;{{ label }}&lt;/p&gt;
+  &lt;p class="text-xs text-dim"&gt;{{ label }}&lt;/p&gt;
   &lt;div class="text-2xl font-bold mt-1"&gt;{{ slot }}&lt;/div&gt;
 &lt;/div&gt;
 

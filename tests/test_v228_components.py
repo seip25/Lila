@@ -4,10 +4,11 @@ from types import SimpleNamespace
 
 os.environ.setdefault("SECRET_KEY", "test-secret-key-0123456789abcdef0123456789")
 
-from jinja2 import ChoiceLoader, DictLoader
+from jinja2 import ChoiceLoader, DictLoader, PrefixLoader
 from pydantic import BaseModel as PydanticBaseModel, EmailStr
 from starlette.testclient import TestClient
 
+from lila.cli.auth import ALL_VIEWS, adapt_to_views
 from lila.core import templates as tpl
 from lila.core.app import App
 from lila.core.routing import Router
@@ -93,8 +94,14 @@ class V228ComponentsTests(unittest.TestCase):
 
     def test_auth_cli_templates_compile_with_x_components(self):
         auth_tpl_dir = os.path.join(os.path.dirname(__file__), "..", "lila", "cli", "auth", "templates")
+        # As `lila auth` writes them: without view marks, user-shell.jinja among the components.
+        sources = {}
+        for name in os.listdir(auth_tpl_dir):
+            with open(os.path.join(auth_tpl_dir, name), encoding="utf-8") as fh:
+                sources[name] = adapt_to_views(fh.read(), ALL_VIEWS)
         loader = ChoiceLoader([
-            tpl.FileSystemLoader(os.path.abspath(auth_tpl_dir)),
+            DictLoader(sources),
+            PrefixLoader({"components": DictLoader(sources)}),
             tpl.jinja_env.loader.inner,
         ])
         saved = tpl.jinja_env.loader.inner

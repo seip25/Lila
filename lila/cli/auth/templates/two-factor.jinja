@@ -1,36 +1,20 @@
-<main
-    class="min-h-screen bg-bg-body dark:bg-bg-body-dark flex flex-col justify-center items-center px-4 py-12 transition-colors duration-300 font-sans">
-    <x-card class="w-full max-w-md p-8 shadow-lg">
-        <div class="flex flex-col items-center mb-6 text-center">
-            <img src="{{ public('img/lila-128.webp') }}" alt="Lila" width="48" height="48"
-                class="bg-white p-1 rounded-2xl shadow-sm mb-2">
-            <h2 class="text-2xl font-black bg-gradient-to-r from-lila-800 via-lila-700 to-lila-500 dark:from-[#e5c2ff] dark:via-lila-300 dark:to-indigo-400 bg-clip-text text-transparent">
-                {{ translate['two_factor_auth'] | default('Two-Factor Verification') }}
-            </h2>
-            <p class="text-xs text-slate-400 mt-1">
-                {{ translate['enter_authenticator_code'] | default('Enter the 6-digit code from Google Authenticator or a recovery code') }}
-                {% if email %}<br /><strong class="text-slate-600 dark:text-slate-300">{{ email }}</strong>{% endif %}
-            </p>
-        </div>
+<x-auth-card :title="translate['two_factor_auth'] | default('Two-Factor Verification')"
+    :subtitle="translate['enter_authenticator_code'] | default('Enter the 6-digit code from Google Authenticator or a recovery code')">
+    <x-form class="flex flex-col gap-4" id="login-2fa-form" action="/login/2fa" method="post"
+        :toast="translate['welcome'] | default('Welcome')"
+        :toast-error="translate['error'] | default('Error')"
+        redirect="/dashboard" :message="true">
+        <x-input type="text" id="code" name="code"
+            :label="translate['authenticator_code'] | default('Authenticator or Recovery Code')"
+            placeholder="123456" autocomplete="one-time-code" inputmode="numeric" class="font-mono tracking-widest" required />
 
-        <x-form id="login-2fa-form" action="/login/2fa" method="post"
-            :toast="translate['welcome'] | default('Welcome')"
-            :toast-error="translate['error'] | default('Error')"
-            redirect="/dashboard" :message="true">
-            <x-input type="text" id="code" name="code"
-                :label="translate['authenticator_code'] | default('Authenticator or Recovery Code')"
-                placeholder="123456" autocomplete="one-time-code" inputmode="numeric" required />
+        <x-button type="submit" class="w-full" :loading-text="translate['verifying'] | default('Verifying...')">
+            {{ translate['verify'] | default('Verify & Sign In') }}
+        </x-button>
+    </x-form>
 
-            <x-button type="submit" variant="primary" class="w-full py-2.5 text-sm shadow-md mt-2"
-                :loading-text="translate['verifying'] | default('Verifying...')">
-                {{ translate['verify'] | default('Verify & Sign In') }}
-            </x-button>
-
-            <div class="text-center pt-3 border-t border-slate-100 dark:border-slate-800 mt-4">
-                <a href="/login" class="text-xs text-slate-500 hover:underline">
-                    &larr; {{ translate['back_to_login'] | default('Back to sign in') }}
-                </a>
-            </div>
-        </x-form>
-    </x-card>
-</main>
+    <x-slot name="footer">
+        {% if email %}<p class="mb-2">{{ email }}</p>{% endif %}
+        <a href="/login" class="lila-link">{{ translate['back_to_login'] | default('Back to sign in') }}</a>
+    </x-slot>
+</x-auth-card>

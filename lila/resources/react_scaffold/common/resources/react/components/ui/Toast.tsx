@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Icon, type IconName } from "./Icon";
 
 export type ToastType = "info" | "success" | "error" | "warning";
 
@@ -18,7 +19,7 @@ const COLORS: Record<ToastType, string> = {
   error: "var(--danger)",
   warning: "var(--warning)",
 };
-const ICONS: Record<ToastType, string> = { info: "ℹ️", success: "✅", error: "⛔", warning: "⚠️" };
+const ICONS: Record<ToastType, IconName> = { info: "info", success: "check-circle", error: "x-circle", warning: "alert" };
 
 let items: ToastItem[] = [];
 let nextId = 1;
@@ -57,12 +58,12 @@ export function Toaster() {
     <div className="toast-stack" aria-live="polite" role="region" aria-label="Notifications">
       {list.map((item) => (
         <div key={item.id} className="toast-card" role={item.type === "error" ? "alert" : "status"} style={{ ["--toast-color" as any]: COLORS[item.type] }}>
-          <span aria-hidden="true">{ICONS[item.type]}</span>
+          <span style={{ color: "var(--toast-color)" }}><Icon name={ICONS[item.type]} className="mt-0.5 h-[18px] w-[18px]" /></span>
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-bold">{item.title}</p>
-            {item.description && <p className="mt-0.5 text-xs text-muted-foreground">{item.description}</p>}
+            <p className="text-sm font-semibold text-ink">{item.title}</p>
+            {item.description && <p className="mt-0.5 text-sm text-dim">{item.description}</p>}
           </div>
-          <button type="button" onClick={() => dismissToast(item.id)} className="text-xs opacity-60 hover:opacity-100" aria-label="Close">✕</button>
+          <button type="button" onClick={() => dismissToast(item.id)} className="text-dim hover:text-ink" aria-label="Close"><Icon name="x" /></button>
         </div>
       ))}
     </div>

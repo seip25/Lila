@@ -1,0 +1,9 @@
+{# Title of a page, with its buttons in the slot:
+   <x-page-header title="Products" subtitle="12 records"><x-button>New</x-button></x-page-header> #}
+<header{{ attrs.merge("flex flex-wrap items-center justify-between gap-x-6 gap-y-4") }}>
+  <div class="min-w-0">
+    <h1 class="text-2xl font-bold tracking-tight text-ink text-balance">{{ title }}</h1>
+    {% if subtitle %}<p class="text-sm text-dim mt-1">{{ subtitle }}</p>{% endif %}
+  </div>
+  {% if slot %}<div class="flex flex-wrap items-center gap-2">{{ slot }}</div>{% endif %}
+</header>

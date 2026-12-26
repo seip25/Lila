@@ -23,7 +23,7 @@ export default function Users() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-black">Users</h1>
+        <h1 className="text-2xl font-bold">Users</h1>
         <p className="text-sm text-muted-foreground">Search, sort and paginate</p>
       </div>
       <DataTable<Row>

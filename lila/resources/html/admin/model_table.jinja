@@ -1,269 +1,215 @@
-<!DOCTYPE html>
-<html lang="{{ lang | default('en') }}" data-theme="light">
+<x-app-shell :nav="nav" :home="admin_prefix" :logout-action="admin_prefix ~ '/logout'" :logout-redirect="admin_prefix ~ '/login'">
+  <x-page-header :title="model_name">
+    {% if soft_delete %}
+    <x-button variant="ghost" id="trashToggleBtn" aria-pressed="false" data-onclick="toggleTrashView"><x-icon name="trash" /><span>{{ translate['view_deleted'] | default('View deleted') }}</span></x-button>
+    {% endif %}
+    <x-button variant="outline" href="{{ admin_prefix }}/api/{{ model_plural }}/export" target="_blank" no-router><x-icon name="download" />CSV</x-button>
+    <x-button data-onclick="openCreateModal"><x-icon name="plus" />{{ translate['new_record'] | default('New record') }}</x-button>
+  </x-page-header>
 
-<head>
-  <meta charset="UTF-8">
-  <link rel="icon" type="image/x-icon" href="{{ public('favicon.ico') }}">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Admin - {{ model_name.capitalize() }} | Lila</title>
-  {% include "lila/tailwind.jinja" %}
-</head>
+  <div id="table"></div>
 
-<body class="bg-bg-body dark:bg-bg-body-dark text-slate-800 dark:text-slate-200 transition-colors duration-300 font-sans min-h-screen">
-  <div class="max-w-7xl mx-auto px-4 py-8 flex flex-col md:flex-row gap-8">
-    <aside data-persist="true" id="admin-sidebar" class="w-full md:w-64 flex-shrink-0">
-      {{ menu | safe }}
-    </aside>
-
-    <main id="lila-outlet" data-lila-outlet class="flex-1 space-y-6">
-      <header class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-surface dark:bg-surface-dark border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm">
+  <x-modal id="recordModal" :title="translate['new_record'] | default('New record')" title-id="modalTitle">
+    <form id="recordForm" class="flex flex-col gap-4">
+      <input type="hidden" id="recordId" name="id" value="" />
+      <div id="formFields" class="flex flex-col gap-4">
+        {% for field in form_columns %}
+        {% set _label = field.name.replace('_', ' ').capitalize() ~ ('' if field.required or field.name == 'password' else ' (' ~ (translate['optional'] | default('Optional') | lower) ~ ')') %}
+        {% if field.name == 'password' %}
+        <x-input type="password" name="password" id="field_password" :label="translate['password'] | default('Password')" autocomplete="new-password" password-toggle />
+        {% elif field.input_type in ('active_select', 'boolean_select') %}
         <div>
-          <h2 class="text-2xl font-black bg-gradient-to-r from-lila-800 via-lila-700 to-lila-500 dark:from-[#e5c2ff] dark:via-lila-300 dark:to-indigo-400 bg-clip-text text-transparent">
-            {{ model_name.capitalize() }} Management
-          </h2>
-          <p class="text-xs text-slate-400 font-semibold mt-1">Live Database CRUD &amp; Telemetry</p>
+          <label for="field_{{ field.name }}" class="field-label mb-1.5">{{ translate['status'] | default('Status') if field.input_type == 'active_select' else field.name.replace('_', ' ').capitalize() }}</label>
+          <select name="{{ field.name }}" id="field_{{ field.name }}" class="input-lila">
+            {% if field.input_type == 'active_select' %}
+            <option value="1">{{ translate['active'] | default('Active') }}</option>
+            <option value="0">{{ translate['inactive'] | default('Inactive') }}</option>
+            {% else %}
+            <option value="true">{{ translate['yes'] | default('Yes') }}</option>
+            <option value="false">{{ translate['no'] | default('No') }}</option>
+            {% endif %}
+          </select>
         </div>
-        <div class="flex flex-wrap items-center gap-3">
-          {% if soft_delete %}
-          <button type="button" id="trashToggleBtn" data-onclick="toggleTrashView" class="btn bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs px-3.5 py-2 cursor-pointer">
-            <span>🗑️</span> View Deleted
-          </button>
-          {% endif %}
-          <a href="{{ admin_prefix | default('/admin') }}/api/{{ model_plural }}/export" target="_blank" data-no-router class="btn bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs px-3.5 py-2">
-            <span>📥</span> Export CSV
-          </a>
-          <button data-onclick="openCreateModal" class="btn btn-primary text-xs px-4 py-2 shadow-sm cursor-pointer">
-            <span>➕</span> New {{ model_name.capitalize() }}
-          </button>
-        </div>
-      </header>
+        {% else %}
+        <x-input :type="field.input_type if field.input_type in ('number', 'date', 'datetime-local') else 'text'" :step="'any' if field.input_type == 'number' else none" name="{{ field.name }}" id="field_{{ field.name }}" :label="_label" :required="field.required" />
+        {% endif %}
+        {% endfor %}
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <x-button variant="ghost" data-close-modal>{{ translate['cancel'] | default('Cancel') }}</x-button>
+        <x-button type="submit">{{ translate['save'] | default('Save') }}</x-button>
+      </div>
+    </form>
+  </x-modal>
+</x-app-shell>
 
-      <article class="card p-6">
-        <div id="table" class="overflow-x-auto"></div>
-      </article>
+<script{{ nonce_attr | default('') }}>
+  (function() {
+    var ADMIN_PREFIX = {{ admin_prefix | default('/admin') | tojson }};
+    var MODEL_PLURAL = {{ model_plural | tojson }};
+    var dataTableInstance = null;
+    var showingDeleted = false;
 
-      <!-- Record Modal (Centered via m-auto fixed inset-0) -->
-      <dialog id="recordModal" class="m-auto fixed inset-0 rounded-2xl p-6 bg-surface dark:bg-surface-dark border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full backdrop:bg-slate-950/40">
-        <div class="flex items-center justify-between mb-4 border-b border-slate-100 dark:border-slate-800 pb-3">
-          <h3 id="modalTitle" class="text-lg font-bold text-slate-900 dark:text-white">New {{ model_name.capitalize() }}</h3>
-          <button data-close-modal class="text-slate-400 hover:text-slate-600 text-lg cursor-pointer">&times;</button>
-        </div>
-        <form id="recordForm" class="space-y-4">
-          <input type="hidden" id="recordId" name="id" value="" />
-          <div id="formFields" class="space-y-3">
-            {% for field in form_columns %}
-            <div>
-              <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                {{ field.name.replace('_', ' ').capitalize() }}
-                {% if field.required and field.name != 'password' %}<span class="text-red-500">*</span>{% endif %}
-              </label>
-              {% if field.name == 'password' %}
-              <input type="password" name="password" id="field_password" placeholder="••••••••" class="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300" />
-              {% elif field.input_type == 'active_select' %}
-              <select name="active" id="field_active" class="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm">
-                <option value="1">Active</option>
-                <option value="0">Inactive</option>
-              </select>
-              {% elif field.input_type == 'boolean_select' %}
-              <select name="{{ field.name }}" id="field_{{ field.name }}" class="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm">
-                <option value="true">True</option>
-                <option value="false">False</option>
-              </select>
-              {% elif field.input_type == 'number' %}
-              <input type="number" step="any" name="{{ field.name }}" id="field_{{ field.name }}" class="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300" {% if field.required %}required{% endif %} />
-              {% elif field.input_type == 'date' %}
-              <input type="date" name="{{ field.name }}" id="field_{{ field.name }}" class="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300" {% if field.required %}required{% endif %} />
-              {% elif field.input_type == 'datetime-local' %}
-              <input type="datetime-local" name="{{ field.name }}" id="field_{{ field.name }}" class="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300" {% if field.required %}required{% endif %} />
-              {% else %}
-              <input type="text" name="{{ field.name }}" id="field_{{ field.name }}" class="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-lila-700/20 dark:focus:ring-lila-300/25 focus:border-lila-700 dark:focus:border-lila-300" {% if field.required %}required{% endif %} />
-              {% endif %}
-            </div>
-            {% endfor %}
-          </div>
-          <div class="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
-            <button type="button" data-close-modal class="btn bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs px-4 py-2 cursor-pointer">
-              Cancel
-            </button>
-            <button type="submit" class="btn btn-primary text-xs px-4 py-2 cursor-pointer">
-              Save Record
-            </button>
-          </div>
-        </form>
-      </dialog>
+    function renderAdminTable(data) {
+      if (!document.getElementById('table')) return;
+      if (window.__lilaAdminTable && typeof window.__lilaAdminTable.destroy === 'function') {
+        window.__lilaAdminTable.destroy();
+      }
+      dataTableInstance = new ResponsiveDataTable('table', {
+        data: data || [],
+        columns: [
+          {% for header in headers %}
+          { title: {{ header.replace('_', ' ').capitalize() | tojson }}, key: {{ header | tojson }} },
+          {% endfor %}
+        ],
+        rowsPerPage: 10,
+        search: true,
+        pagination: true,
+        edit: function(e, item) { return openEditModal(item); },
+        delete: function(e, item) {
+          return showingDeleted ? restoreRecord(item) : deleteRecord(item);
+        },
+        labels: showingDeleted ? { delete: {{ (translate['restore'] | default('Restore')) | tojson }} } : undefined,
+        title: {{ model_name | tojson }},
+        headerTitles: { "id": "ID" },
+        summaryFields: ['id']
+      });
+      window.__lilaAdminTable = dataTableInstance;
+    }
 
-      <script{{ nonce_attr | default('') }}>
-        (function() {
-          var ADMIN_PREFIX = {{ admin_prefix | default('/admin') | tojson }};
-          var MODEL_PLURAL = {{ model_plural | tojson }};
-          var dataTableInstance = null;
-          var showingDeleted = false;
+    async function loadData() {
+      try {
+        var qs = showingDeleted ? '?show_deleted=1' : '';
+        var res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + qs);
+        var rows = Array.isArray(res) ? res : (res && (res.items || res.data)) || [];
+        renderAdminTable(rows);
+      } catch (err) {
+        console.error(err);
+      }
+    }
 
-          function renderAdminTable(data) {
-            if (!document.getElementById('table')) return;
-            if (window.__lilaAdminTable && typeof window.__lilaAdminTable.destroy === 'function') {
-              window.__lilaAdminTable.destroy();
-            }
-            dataTableInstance = new ResponsiveDataTable('table', {
-              data: data || [],
-              columns: [
-                {% for header in headers %}
-                { title: {{ header.replace('_', ' ').capitalize() | tojson }}, key: {{ header | tojson }} },
-                {% endfor %}
-              ],
-              rowsPerPage: 10,
-              search: true,
-              pagination: true,
-              edit: function(e, item) { return openEditModal(item); },
-              delete: function(e, item) {
-                return showingDeleted ? restoreRecord(item) : deleteRecord(item);
-              },
-              labels: showingDeleted ? { delete: 'Restore' } : undefined,
-              headerTitles: { "id": "ID" },
-              summaryFields: ['id']
-            });
-            window.__lilaAdminTable = dataTableInstance;
-          }
+    window.toggleTrashView = function() {
+      showingDeleted = !showingDeleted;
+      var btn = document.getElementById('trashToggleBtn');
+      if (btn) {
+        btn.setAttribute('aria-pressed', String(showingDeleted));
+        btn.lastElementChild.textContent = showingDeleted ? {{ (translate['view_active'] | default('View active')) | tojson }} : {{ (translate['view_deleted'] | default('View deleted')) | tojson }};
+      }
+      loadData();
+    };
 
-          async function loadData() {
-            try {
-              var qs = showingDeleted ? '?show_deleted=1' : '';
-              var res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + qs);
-              var rows = Array.isArray(res) ? res : (res && (res.items || res.data)) || [];
-              renderAdminTable(rows);
-            } catch (err) {
-              console.error(err);
-            }
-          }
+    window.restoreRecord = async function(item) {
+      var id = typeof item === 'object' ? item.id : item;
+      if (!confirm({{ (translate['confirm_restore'] | default('Restore this record?')) | tojson }} + ' (#' + id + ')')) return;
+      try {
+        var res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + '/' + id + '/restore', 'POST', {});
+        if (res && res.success) {
+          lila('toast', { title: {{ (translate['restored'] | default('Restored')) | tojson }}, description: '#' + id, type: 'success' });
+          loadData();
+        } else {
+          lila('toast', { title: {{ (translate['error'] | default('Error')) | tojson }}, description: (res && res.message) || {{ (translate['error_page_desc'] | default('The request could not be completed.')) | tojson }}, type: 'error' });
+        }
+      } catch (err) {
+        lila('toast', { title: {{ (translate['error'] | default('Error')) | tojson }}, description: err.message, type: 'error' });
+      }
+    };
 
-          window.toggleTrashView = function() {
-            showingDeleted = !showingDeleted;
-            var btn = document.getElementById('trashToggleBtn');
-            if (btn) {
-              btn.innerHTML = showingDeleted ? '<span>📋</span> View Active' : '<span>🗑️</span> View Deleted';
-            }
-            loadData();
-          };
+    window.openCreateModal = function() {
+      var modal = document.getElementById('recordModal');
+      if (!modal) return;
+      document.getElementById('modalTitle').textContent = {{ (translate['new_record'] | default('New record')) | tojson }};
+      document.getElementById('recordId').value = '';
+      document.getElementById('recordForm').reset();
+      var pwInput = document.getElementById('field_password');
+      if (pwInput) {
+        pwInput.required = true;
+        pwInput.placeholder = '';
+      }
+      modal.showModal();
+    };
 
-          window.restoreRecord = async function(item) {
-            var id = typeof item === 'object' ? item.id : item;
-            if (!confirm('Restore record #' + id + '?')) return;
-            try {
-              var res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + '/' + id + '/restore', 'POST', {});
-              if (res && res.success) {
-                lila('toast', { title: 'Restored', description: 'Record #' + id + ' restored.', type: 'success' });
-                loadData();
-              } else {
-                lila('toast', { title: 'Error', description: (res && res.message) || 'Restore failed', type: 'error' });
-              }
-            } catch (err) {
-              lila('toast', { title: 'Error', description: err.message, type: 'error' });
-            }
-          };
+    window.openEditModal = async function(item) {
+      var modal = document.getElementById('recordModal');
+      if (!modal) return;
+      var id = typeof item === 'object' ? item.id : item;
+      try {
+        var res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + '/' + id);
+        var data = res.item || res.data || res;
+        document.getElementById('modalTitle').textContent = {{ (translate['edit'] | default('Edit')) | tojson }} + ' #' + id;
+        document.getElementById('recordId').value = id;
+        Object.entries(data || {}).forEach(function(pair) {
+          var input = document.getElementById('field_' + pair[0]);
+          if (input) input.value = pair[1] !== null && pair[1] !== undefined ? pair[1] : '';
+        });
+        var pwInput = document.getElementById('field_password');
+        if (pwInput) {
+          pwInput.required = false;
+          pwInput.placeholder = {{ (translate['keep_password'] | default('Leave blank to keep the current one')) | tojson }};
+          pwInput.value = '';
+        }
+        modal.showModal();
+      } catch (err) {
+        lila('toast', { title: {{ (translate['error'] | default('Error')) | tojson }}, description: {{ (translate['error_page_desc'] | default('The request could not be completed.')) | tojson }}, type: 'error' });
+      }
+    };
 
-          window.openCreateModal = function() {
-            var modal = document.getElementById('recordModal');
-            if (!modal) return;
-            document.getElementById('modalTitle').textContent = 'New {{ model_name.capitalize() }}';
-            document.getElementById('recordId').value = '';
-            document.getElementById('recordForm').reset();
-            var pwInput = document.getElementById('field_password');
-            if (pwInput) {
-              pwInput.required = true;
-              pwInput.placeholder = '••••••••';
-            }
-            modal.showModal();
-          };
+    window.deleteRecord = async function(item) {
+      var id = typeof item === 'object' ? item.id : item;
+      if (!confirm({{ (translate['confirm_delete'] | default('Delete this record?')) | tojson }} + ' (#' + id + ')')) return;
+      try {
+        var res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + '/' + id, 'DELETE');
+        if (res && res.success) {
+          lila('toast', { title: {{ (translate['deleted'] | default('Deleted')) | tojson }}, description: res.message || '', type: 'success' });
+          loadData();
+        } else {
+          lila('toast', { title: {{ (translate['error'] | default('Error')) | tojson }}, description: (res && res.message) || {{ (translate['error_page_desc'] | default('The request could not be completed.')) | tojson }}, type: 'error' });
+        }
+      } catch (err) {
+        lila('toast', { title: {{ (translate['error'] | default('Error')) | tojson }}, description: err.message, type: 'error' });
+      }
+    };
 
-          window.openEditModal = async function(item) {
-            var modal = document.getElementById('recordModal');
-            if (!modal) return;
-            var id = typeof item === 'object' ? item.id : item;
-            try {
-              var res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + '/' + id);
-              var data = res.item || res.data || res;
-              document.getElementById('modalTitle').textContent = 'Edit {{ model_name.capitalize() }} #' + id;
-              document.getElementById('recordId').value = id;
-              Object.entries(data || {}).forEach(function(pair) {
-                var input = document.getElementById('field_' + pair[0]);
-                if (input) input.value = pair[1] !== null && pair[1] !== undefined ? pair[1] : '';
-              });
-              var pwInput = document.getElementById('field_password');
-              if (pwInput) {
-                pwInput.required = false;
-                pwInput.placeholder = 'Leave blank to keep current';
-                pwInput.value = '';
-              }
-              modal.showModal();
-            } catch (err) {
-              lila('toast', { title: 'Error', description: 'Failed to load record details', type: 'error' });
-            }
-          };
-
-          window.deleteRecord = async function(item) {
-            var id = typeof item === 'object' ? item.id : item;
-            if (!confirm('Are you sure you want to delete #' + id + '?')) return;
-            try {
-              var res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + '/' + id, 'DELETE');
-              if (res && res.success) {
-                lila('toast', { title: 'Deleted', description: res.message || 'Record removed.', type: 'success' });
-                loadData();
-              } else {
-                lila('toast', { title: 'Error', description: (res && res.message) || 'Delete failed', type: 'error' });
-              }
-            } catch (err) {
-              lila('toast', { title: 'Error', description: err.message, type: 'error' });
-            }
-          };
-
-          var formEl = document.getElementById('recordForm');
-          if (formEl) {
-            formEl.onsubmit = async function(e) {
-              e.preventDefault();
-              var formData = Object.fromEntries(new FormData(e.target));
-              var id = formData.id;
-              delete formData.id;
-              try {
-                var res;
-                if (id) {
-                  res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + '/' + id, 'PUT', formData);
-                } else {
-                  res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL, 'POST', formData);
-                }
-                if (res && res.success) {
-                  lila('toast', { title: 'Success', description: res.message || 'Saved successfully', type: 'success' });
-                  document.getElementById('recordModal').close();
-                  loadData();
-                } else {
-                  lila('toast', { title: 'Error', description: (res && res.message) || 'Operation failed', type: 'error' });
-                }
-              } catch (err) {
-                lila('toast', { title: 'Error', description: err.message, type: 'error' });
-              }
-            };
-          }
-
-          function initModelTable() {
-            var initialData = {{ items_json | tojson }};
-            if (typeof initialData === 'string') {
-              try { initialData = JSON.parse(initialData); } catch (e) { initialData = []; }
-            }
-            if (!Array.isArray(initialData)) initialData = [];
-            renderAdminTable(initialData);
-            if (initialData.length === 0) loadData();
-          }
-
-          if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', initModelTable, { once: true });
+    var formEl = document.getElementById('recordForm');
+    if (formEl) {
+      formEl.onsubmit = async function(e) {
+        e.preventDefault();
+        var formData = Object.fromEntries(new FormData(e.target));
+        var id = formData.id;
+        delete formData.id;
+        try {
+          var res;
+          if (id) {
+            res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL + '/' + id, 'PUT', formData);
           } else {
-            initModelTable();
+            res = await Http(ADMIN_PREFIX + '/api/' + MODEL_PLURAL, 'POST', formData);
           }
-        })();
-      </script>
-    </main>
-  </div>
+          if (res && res.success) {
+            lila('toast', { title: {{ (translate['saved'] | default('Saved')) | tojson }}, description: res.message || '', type: 'success' });
+            document.getElementById('recordModal').close();
+            loadData();
+          } else {
+            lila('toast', { title: {{ (translate['error'] | default('Error')) | tojson }}, description: (res && res.message) || {{ (translate['error_page_desc'] | default('The request could not be completed.')) | tojson }}, type: 'error' });
+          }
+        } catch (err) {
+          lila('toast', { title: {{ (translate['error'] | default('Error')) | tojson }}, description: err.message, type: 'error' });
+        }
+      };
+    }
 
-  <script src="{{ public('js/lila-client.js') }}"{{ nonce_attr | default('') }}></script>
-</body>
+    function initModelTable() {
+      var initialData = {{ items_json | tojson }};
+      if (typeof initialData === 'string') {
+        try { initialData = JSON.parse(initialData); } catch (e) { initialData = []; }
+      }
+      if (!Array.isArray(initialData)) initialData = [];
+      renderAdminTable(initialData);
+      if (initialData.length === 0) loadData();
+    }
 
-</html>
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initModelTable, { once: true });
+    } else {
+      initModelTable();
+    }
+  })();
+</script>

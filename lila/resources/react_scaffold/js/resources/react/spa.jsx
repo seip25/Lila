@@ -10,7 +10,7 @@ import { Button, Card, DataTable, ProgressBar, ThemeToggle, Toaster, toast } fro
 function AppLayout() {
   const { user, logout } = useAuth();
   const navigation = useNavigation();
-  const link = ({ isActive }) => (isActive ? "nav-link active" : "nav-link");
+  const link = ({ isActive }) => (isActive ? "nav-link w-auto active" : "nav-link w-auto");
   return (
     <div className="min-h-screen">
       <LilaHead />

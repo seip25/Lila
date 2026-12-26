@@ -1,0 +1,13 @@
+{# Menu and frame of the pages behind the sign-in: <x-user-shell :user="user"> ... </x-user-shell>
+   Add your own pages to the menu here: they show up on every screen. Icons: lila/core/icons.py #}
+{% set menu = [
+    {# view:dashboard #}
+    {"href": "/dashboard", "label": translate["home"] | default("Home"), "icon": "home"},
+    {# /view #}
+    {# view:profile #}
+    {"href": "/profile", "label": translate["profile"] | default("Profile"), "icon": "user"},
+    {# /view #}
+] %}
+<x-app-shell :nav="menu" home="/dashboard" :user="user.name" logout="/logout" :languages="['es', 'en', 'pt']">
+    {{ slot }}
+</x-app-shell>

@@ -14,7 +14,7 @@ export default function Home({ framework, features = [] }: HomeProps) {
   return (
     <section className="space-y-6">
       <h1 className="text-4xl font-bold tracking-tight">{framework} + React</h1>
-      <p className="text-slate-600 dark:text-slate-300">
+      <p className="text-dim">
         Running as <strong>{desktop ? "desktop app" : "website"}</strong>. Edit{" "}
         <code>resources/react/pages/Home.tsx</code> and the page updates instantly (HMR).
       </p>
@@ -28,7 +28,7 @@ export default function Home({ framework, features = [] }: HomeProps) {
         {/* desktop=False route: the link disappears in the desktop build */}
         <Button href="/react/checkout" variant="outline">Checkout (web only)</Button>
         <WebOnly>
-          <a className="btn-outline" href="/app">SPA demo + UI kit</a>
+          <a className="btn btn-outline" href="/app">SPA demo + UI kit</a>
         </WebOnly>
         <DesktopOnly>
           <Badge tone="success" soft>Native features enabled</Badge>

@@ -1,28 +1,10 @@
-<main
-    class="min-h-screen bg-bg-body dark:bg-bg-body-dark flex flex-col justify-center items-center px-4 py-12 transition-colors duration-300 font-sans">
-    <x-card class="w-full max-w-md p-8 text-center">
-        <div
-            class="w-16 h-16 bg-red-50 dark:bg-red-950/30 text-red-500 rounded-full flex items-center justify-center mx-auto mb-6 text-3xl">
-            ⚠️
-        </div>
+<x-auth-card :title="translate['invalid or expired token'] | default('Invalid or expired token')"
+    :subtitle="translate['your password reset link is invalid or has expired.'] | default('Your password reset link is invalid or has expired.')">
+    <x-button href="/forgot-password" class="w-full">
+        {{ translate['request new password reset link'] | default('Request a new password reset link') }}
+    </x-button>
 
-        <h3 class="text-2xl font-black text-red-500 mb-4">
-            {{ translate['invalid or expired token'] | default('Invalid or expired token') }}
-        </h3>
-
-        <p class="text-sm text-slate-500 dark:text-slate-400 mb-8 leading-relaxed">
-            {{ translate['your password reset link is invalid or has expired.'] | default('Your password reset link is invalid or has expired.') }}
-        </p>
-
-        <x-button href="/forgot-password" variant="primary" class="w-full justify-center">
-            {{ translate['request new password reset link'] | default('Request a new password reset link') }}
-        </x-button>
-    </x-card>
-
-    <!-- Language Selector -->
-    <div class="mt-8 w-full max-w-md flex justify-center gap-2">
-        <x-button href="?lang=es" variant="secondary" size="sm"><span>🇪🇸</span> Español</x-button>
-        <x-button href="?lang=en" variant="secondary" size="sm"><span>🇺🇸</span> English</x-button>
-        <x-button href="?lang=pt" variant="secondary" size="sm"><span>🇧🇷</span> Português</x-button>
-    </div>
-</main>
+    <x-slot name="footer">
+        <a href="/login" class="lila-link">{{ translate['back_to_login'] | default('Back to sign in') }}</a>
+    </x-slot>
+</x-auth-card>

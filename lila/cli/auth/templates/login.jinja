@@ -1,63 +1,37 @@
-<main
-    class="min-h-screen bg-bg-body dark:bg-bg-body-dark flex flex-col justify-center items-center px-4 py-12 transition-colors duration-300 font-sans">
-    <x-card class="w-full max-w-md p-8 shadow-lg">
-        <div class="flex flex-col items-center mb-6">
-            <img src="{{ public('img/lila-128.webp') }}" alt="Lila" width="48" height="48"
-                class="bg-white p-1 rounded-2xl shadow-sm mb-2">
-            <h2 class="text-2xl font-black bg-gradient-to-r from-lila-800 via-lila-700 to-lila-500 dark:from-[#e5c2ff] dark:via-lila-300 dark:to-indigo-400 bg-clip-text text-transparent">
-                {{ translate['login'] | default('Welcome Back') }}
-            </h2>
-            <p class="text-xs text-slate-400 mt-1">{{ translate['sign_in_desc'] | default('Sign in to your account') }}</p>
-        </div>
+<x-auth-card :title="translate['login'] | default('Welcome Back')" :subtitle="translate['sign_in_desc'] | default('Sign in to your account')">
+    <x-form class="flex flex-col gap-4" id="login-form" action="/login" method="post"
+        :toast="translate['welcome'] | default('Welcome')"
+        :toast-error="translate['error'] | default('Error')"
+        redirect="/dashboard" :message="true">
+        <x-input type="email" id="email" name="email"
+            :label="translate['email'] | default('Email Address')"
+            placeholder="you@example.com" autocomplete="username" required />
 
-        <!-- OAuth 2.0 Providers -->
-        <div class="space-y-2 mb-6">
-            {{ oauth_buttons(label_prefix=translate['continue_with'] | default('Continue with')) | safe }}
-        </div>
-
-        <div class="relative flex items-center justify-center my-6">
-            <div class="border-t border-slate-200 dark:border-slate-800 w-full"></div>
-            <span
-                class="bg-surface dark:bg-surface-dark px-3 text-xs uppercase text-slate-400 font-bold tracking-wider absolute">
-                {{ translate['or_with_email'] | default('Or with email') }}
-            </span>
-        </div>
-
-        <x-form id="login-form" action="/login" method="post"
-            :toast="translate['welcome'] | default('Welcome')"
-            :toast-error="translate['error'] | default('Error')"
-            redirect="/dashboard" :message="true">
-            <x-input type="email" id="email" name="email"
-                :label="translate['email'] | default('Email Address')"
-                placeholder="you@example.com" required />
-
-            <div>
-                <div class="flex items-center justify-between mb-1.5">
-                    <label for="password"
-                        class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">{{ translate['password'] | default('Password') }}</label>
-                    {# view:password #}
-                    <a href="/forgot-password" class="text-xs text-lila-700 dark:text-lila-300 hover:underline">
-                        {{ translate['forgot your password'] | default('Forgot password?') }}
-                    </a>
-                    {# /view #}
-                </div>
-                <x-input type="password" id="password" name="password" placeholder="••••••••" required password-toggle />
+        <div>
+            <div class="flex items-center justify-between mb-1.5">
+                <label for="password" class="field-label">{{ translate['password'] | default('Password') }}</label>
+                {# view:password #}
+                <a href="/forgot-password" class="lila-link text-sm">{{ translate['forgot your password'] | default('Forgot password?') }}</a>
+                {# /view #}
             </div>
+            <x-input type="password" id="password" name="password" autocomplete="current-password" required password-toggle />
+        </div>
 
-            <x-button type="submit" variant="primary" class="w-full py-2.5 text-sm shadow-md mt-2"
-                :loading-text="translate['loading'] | default('Signing in...')">
-                {{ translate['sign_in'] | default(translate['login'] | default('Sign In')) }}
-            </x-button>
+        <x-button type="submit" class="w-full" :loading-text="translate['loading'] | default('Signing in...')">
+            {{ translate['sign_in'] | default('Sign In') }}
+        </x-button>
+    </x-form>
 
-            {# view:register #}
-            <div class="text-center pt-3 border-t border-slate-100 dark:border-slate-800 mt-4">
-                <p class="text-xs text-slate-500">
-                    {{ translate['dont_have_account'] | default("Don't have an account?") }} <a href="/register"
-                        class="text-lila-700 dark:text-lila-300 font-semibold hover:underline">
-                        {{ translate['create account'] | default('Create account') }}</a>
-                </p>
-            </div>
-            {# /view #}
-        </x-form>
-    </x-card>
-</main>
+    {# Google, GitHub and Discord appear when their keys are in .env #}
+    {% if oauth_providers() %}
+    <div class="flex items-center gap-3 my-5 text-sm text-dim before:flex-1 before:h-px before:bg-line after:flex-1 after:h-px after:bg-line">{{ translate['or'] | default('or') }}</div>
+    {{ oauth_buttons(label_prefix=translate['continue_with'] | default('Continue with')) }}
+    {% endif %}
+
+    {# view:register #}
+    <x-slot name="footer">
+        {{ translate['dont_have_account'] | default("Don't have an account?") }}
+        <a href="/register" class="lila-link">{{ translate['create account'] | default('Create account') }}</a>
+    </x-slot>
+    {# /view #}
+</x-auth-card>
