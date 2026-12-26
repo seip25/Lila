@@ -39,7 +39,8 @@ reachable, and a file cache fallback.
 - 💾 **Zero infrastructure by default**: Async SQLite with WAL, in-memory LRU
   cache with one worker and **shared memory between workers without Redis**
   (`CACHE_DRIVER="auto"`), `CACHE_DRIVER="sqlite"` to keep the shared cache on
-  disk, and `CACHE_DRIVER="file"`. `CACHE_DRIVER="redis"` is used only when
+  disk, and `CACHE_DRIVER="file"`. SSE and WebSocket messages also reach every
+  worker without Redis. `CACHE_DRIVER="redis"` is used only when
   installed and reachable.
 - 🗄️ **Real migrations & rich ActiveRecord**: `lila migrate` creates tables, adds
   and renames columns and creates indexes; `BaseModel` includes lifecycle hooks
@@ -104,7 +105,7 @@ lila routes      # list registered routes of main:app
 
 ```python
 # main.py
-from app.config import DEBUG, HOST, PORT, WORKERS
+from app.config import DEBUG
 from app.routes.web.index import router as web_router
 from lila.core.app import App
 
@@ -118,6 +119,9 @@ app = App(
     debug_html=DEBUG,   # mount /debug in debug mode
     csp=True,           # Content-Security-Policy with per-response nonces
 )
+
+if __name__ == "__main__":
+    app.run()           # HOST, PORT, WORKERS and DEBUG from .env
 ```
 
 With `csp=True` inline scripts need the nonce (`<script{{ nonce_attr }}>`) and

@@ -546,7 +546,7 @@ server {
 lila run -w 1
 
 # Several workers: with CACHE_DRIVER="auto" (default) they share cache,
-# sessions and rate limits in memory. SSE/WebSocket between workers: redis
+# sessions, rate limits and SSE/WebSocket messages without Redis
 lila run -w 4
 
 # Equivalent raw Uvicorn command (run from the project root)
@@ -573,7 +573,7 @@ SECRET_KEY="paste-the-output-of-lila-secret-key"
 # Zero-infra default cache (shared by the workers of this server)
 CACHE_DRIVER="auto"
 
-# Several servers, or SSE/WebSocket between workers
+# Several servers
 # CACHE_DRIVER="redis"
 # REDIS_HOST="127.0.0.1"
 # REDIS_PORT=6379</code></pre>

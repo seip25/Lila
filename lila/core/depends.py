@@ -136,7 +136,11 @@ async def resolve_dependencies(
     cleanups: List[Callable[[], Any]] = []
     cache: Dict[Callable, Any] = {}
     for pname, dep in dep_map.items():
-        val, short = await _resolve_one(dep, request, cache, cleanups)
+        try:
+            val, short = await _resolve_one(dep, request, cache, cleanups)
+        except BaseException:  # abort() in a dependency: close the ones already open
+            await close_dependencies(cleanups)
+            raise
         if short is not None:
             await close_dependencies(cleanups)
             return {}, [], short

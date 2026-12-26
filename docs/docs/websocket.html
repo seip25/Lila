@@ -348,18 +348,14 @@ async def allow_join(websocket, room: str) -&gt; bool:
         </div>
       </div>
 
-      <h3>3. Distributed Sync (Redis Pub/Sub)</h3>
+      <h3>3. Several workers and several servers</h3>
       <p>
-        In multi-worker (e.g. multiple Uvicorn worker processes) or load-balanced environments, WebSocket connections are split across different servers/workers. To ensure messages are successfully broadcasted to everyone, Lila integrates Redis Pub/Sub directly inside <code class="code-inline">WebSocketManager</code>.
-      </p>
-      <p>
-        When you call <code class="code-inline">broadcast()</code> or <code class="code-inline">broadcast_to_room()</code>:
+        Each connection lives in one worker. <code class="code-inline">broadcast()</code> sends to its own clients and to those of the other workers:
       </p>
       <ul class="list-disc pl-6 space-y-2 mt-2 mb-6">
-        <li>The event is sent locally to all sockets connected to the current process.</li>
-        <li>The manager automatically publishes the message payload to a shared Redis channel (<code class="code-inline">lila:ws:pubsub</code>).</li>
-        <li>A background daemon listener thread on each scaling instance receives the message and pushes it to local sockets in that process.</li>
-        <li>If Redis is down or not configured, it seamlessly falls back to local memory single-instance mode.</li>
+        <li><strong>One server</strong> (Linux, macOS): works by default, without Redis. Messages of up to 512 KB travel in shared memory.</li>
+        <li><strong>Several servers:</strong> set <code class="code-inline">CACHE_DRIVER=redis</code> to send them through Redis Pub/Sub.</li>
+        <li>Hubs are matched by the order in which the app creates them. A hub created inside a route needs a name: <code class="code-inline">WebSocketHub("chat")</code>.</li>
       </ul>
 
       <h3>4. API Reference Summary</h3>

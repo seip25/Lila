@@ -41,7 +41,9 @@ Lila/
 │   │   ├── translate.py     # Pydantic error + UI localization (en/es/pt/zh)
 │   │   ├── ia.py            # OpenAI/DeepSeek/Gemini (2.5-flash) + PII masking + streaming
 │   │   ├── oauth.py         # Google/GitHub/Discord OAuth
-│   │   ├── websocket.py     # WebSocketHub + Redis pub/sub
+│   │   ├── websocket.py     # WebSocketHub (rooms, broadcast to every worker)
+│   │   ├── local_bus.py     # SSE/WebSocket messages between workers (mmap + Unix socket)
+│   │   ├── errors.py        # abort(status, message): error answers without try/except
 │   │   ├── files.py         # streaming uploads + WebP
 │   │   ├── mailer.py        # SMTP/TLS/SSL mailer
 │   │   ├── seo.py           # @seo decorator + SEO_CONFIG
@@ -178,6 +180,12 @@ async def old(request): ...
 - On a prefixed router (`Router(prefix="/api/todos")`), `@router.get("")`
   registers `/api/todos` without a trailing slash (no 307 redirect), while
   `@router.get("/")` keeps `/api/todos/`.
+- **Errors**: `abort(404, "Unknown company")` (`lila.core.errors`) ends the route:
+  JSON `{"success": false, "message"}` for APIs, themed page for browsers;
+  `errors=[{"field": "text"}]` fills form fields and other keywords are added to
+  the JSON. `row = await db.one(...) or abort(404)`. Do not wrap routes in
+  `try/except Exception`: `App` logs unexpected errors and answers a generic 500;
+  an uncaught `IntegrityError` answers 409.
 
 ---
 
@@ -230,7 +238,15 @@ class Product(BaseModel):
   columns cannot be restored. `lila.core.migrations.auto_migrate_async()` and
   `discover_and_import_models()` run safe additive migrations automatically at
   `App` startup when frozen (`sys.frozen`) or when `LILA_AUTO_MIGRATE=1`.
-- Own SELECTs in async code: `await db.read_async(stmt, params=None)` → list of
+- Plain SQL: `await db.all(sql, [..])` → list of dicts, `await db.one(sql, [..])` →
+  dict or `None`, `await db.run(sql, [..])` → `.id` / `.count` (own transaction;
+  a list of lists writes many rows). `?` + list or `:name` + dict, never
+  f-strings. Several writes together: `async with db.write_transaction() as tx`
+  + `tx.run/one/all`. `run` also invalidates the model cache of the table. On
+  PostgreSQL add `RETURNING id` to get `.id`. For reads prefer them to
+  `transaction()` + `session.execute(text(...))` (many times faster on SQLite).
+- `Database.from_env(**overrides)` → connected database from `DB_*`.
+- SQLAlchemy SELECTs in async code: `await db.read_async(stmt, params=None)` → list of
   dicts (Core/ORM columns or `text()`), the path every model read uses. On
   SQLite short reads run in the event loop (`DB_INLINE_READ_MS=15`, read-only
   connection) and long ones move to a thread by themselves; `0` = always a
@@ -415,6 +431,11 @@ return render(
   to full navigation so Jinja → React transitions work without `data-no-router`.
   Page scripts re-run on SPA navigation: use `var`/functions (not top-level
   `let`/`const`) and call init code directly instead of `DOMContentLoaded`.
+- SSE channels and WebSocket broadcasts reach the clients of **every worker of the
+  machine** without Redis (`lila.core.local_bus`, Linux/macOS, started by `App`
+  with 2+ workers; messages up to 512 KB). Hubs are matched by creation order at
+  import time; give `WebSocketHub("name")` to hubs created later. Several servers:
+  `CACHE_DRIVER=redis`.
 - `ws.js`: `lilaWS("/ws")` (relative URLs ok), auto reconnect with backoff, rooms,
   bounded offline queue; closed automatically when the SPA leaves the page unless
   `{ persist: true }`. Server side: `@hub.can_join` authorizes room joins.
@@ -583,7 +604,9 @@ return render(
   With `-w 2` or more on Linux the app is imported once and the workers are
   forked (`lila.core.prefork`), sharing that memory: open connections and
   threads in `on_startup`, not at import time. `--no-preload` /
-  `LILA_PRELOAD=False` starts separate processes.
+  `LILA_PRELOAD=False` starts separate processes. `app.run()` at the end of
+  `main.py` is the same server for `python main.py` (`HOST`, `PORT`, `WORKERS`,
+  `DEBUG` from `.env`; reload with `DEBUG=True`; other options go to Uvicorn).
   `lila dev` forces development mode and enables Jinja auto-reload plus an SSE
   watcher for templates/static/locales (works without `watchfiles`).
 - `lila doctor`, `lila routes` — health and route introspection.

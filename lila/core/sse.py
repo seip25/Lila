@@ -25,26 +25,43 @@ automatic reconnection in the browser, no WebSocket server needed.
 
 In the browser: ``lilaSSE("/events").on("notice", data => ...)`` or
 ``<div data-sse="/events" data-sse-event="notice" data-sse-toast>``.
-With ``CACHE_DRIVER=redis`` channel messages reach the subscribers of every
-worker (Redis pub/sub); otherwise they stay in the current process.
+Messages reach the subscribers of every worker of the machine
+(``lila.core.local_bus``, Linux and macOS). ``CACHE_DRIVER=redis`` also reaches
+other servers.
 """
 
 from __future__ import annotations
 
 import asyncio
 import itertools
+import os
 import threading
 import uuid
 import weakref
 from collections import OrderedDict
-from typing import Any, AsyncIterator, Dict, Optional, Set
+from typing import Any, AsyncIterator, Optional, Set
 
 from starlette.responses import StreamingResponse
 
+from lila.core import local_bus
 from lila.core.responses import orjson_dumps, orjson_loads
 
 HEARTBEAT_SECONDS = 15.0
 _PROCESS_ID = uuid.uuid4().hex  # skips our own Redis echoes
+
+
+def process_id() -> str:
+    return _PROCESS_ID
+
+
+def _new_process_id() -> None:
+    global _PROCESS_ID
+    _PROCESS_ID = uuid.uuid4().hex
+
+
+if hasattr(os, "register_at_fork"):  # forked workers must not share it
+    os.register_at_fork(after_in_child=_new_process_id)
+
 _SHUTDOWN = threading.Event()
 _ACTIVE_SIGNALS: Set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
 _SIGNALS_LOCK = threading.Lock()
@@ -282,8 +299,19 @@ class Channel:
             eid = self._next_id()
         message = {"event": event, "data": data, "to": to, "id": eid}
         delivered = self._deliver(message)
+        local_bus.publish("sse", {"channel": self.name, "history": self.history_size, "message": message})
         await self._publish_redis(message)
         return delivered
+
+    @classmethod
+    def _from_worker(cls, packet: dict) -> None:
+        """Message published in another worker of this machine."""
+        channel = cls._channels.get(packet["channel"])
+        if channel is None:
+            if not packet["history"]:
+                return  # nobody listens to it here
+            channel = cls(packet["channel"], history=packet["history"])
+        channel._deliver(packet["message"])
 
     def stream(self, request, key: Optional[str] = None, heartbeat: float = HEARTBEAT_SECONDS) -> EventStream:
         self._loop = asyncio.get_running_loop()
@@ -386,3 +414,6 @@ class Channel:
                         pass
 
         threading.Thread(target=listen, daemon=True, name=f"lila-sse-{self.name}").start()
+
+
+local_bus.on_message("sse", Channel._from_worker)

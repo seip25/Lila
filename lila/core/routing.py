@@ -31,6 +31,7 @@ from typing import (
 )
 
 from pydantic import BaseModel as PydanticBaseModel, ValidationError, TypeAdapter
+from starlette.exceptions import HTTPException
 from starlette.routing import Route, WebSocketRoute
 from starlette.responses import Response
 
@@ -735,6 +736,8 @@ class Router:
                     result = await asyncio.to_thread(wrapped_handler, **kwargs)
                     if asyncio.iscoroutine(result):
                         result = await result
+            except HTTPException:  # abort(): an answer, not a failure
+                raise
             except Exception as e:
                 Logger.error(f"Error handling route {norm_path}: {e}", exception=e)
                 raise

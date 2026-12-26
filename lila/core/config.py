@@ -476,6 +476,17 @@ def server_logging_options(
     return use_access_log, raw_level
 
 
+def worker_count(value: Any = None) -> int:
+    """``WORKERS`` as a number; ``max`` or ``0`` picks one from the CPUs (up to 8)."""
+    raw = str(ENV_CONFIG.get("WORKERS", 1) if value is None else value).strip().lower()
+    if raw in ("max", "0"):
+        return min((os.cpu_count() or 1) * 2 + 1, 8)
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 1
+
+
 def server_graceful_timeout(timeout: Optional[int] = None) -> int:
     """Resolve graceful shutdown timeout (seconds) for open SSE/WS streams."""
     if timeout is not None:

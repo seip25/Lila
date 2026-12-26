@@ -179,14 +179,16 @@ def generate_api_route_file(
 
 from pydantic import BaseModel
 
-from lila.core.logger import Logger
+from lila.core.errors import abort
 from lila.core.request import Request
 from lila.core.responses import JSONResponse
 from lila.core.routing import Router
 from app.models.{to_snake_case(model_name)} import {model_name}
 
+# Unexpected errors are logged by App and answered with a generic message.
 router = Router(prefix="/api")
 
+COLUMNS = "{select_expr}"
 SORTABLE = {sortable!r}
 
 
@@ -212,70 +214,35 @@ async def get_all_{route_name}(
     """List {model_name}: ?page=1&per_page=20&search=x&sort=col&order=desc
     returns {{items, total, pages...}} (React DataTable); without page, a list."""
     if sort is not None and sort not in SORTABLE:
-        return JSONResponse({{"success": False, "errors": [{{"sort": "Unknown column"}}]}}, status_code=422)
-    try:
-        if page is not None:
-            return await {model_name}.paginate_async(
-                page=page, per_page=per_page or limit, max_per_page=200, select="{select_expr}",
-                order_by=sort, desc=order == "desc", search=(search or "")[:200] or None,
-            )
-        return await {model_name}.get_all_async(
-            select="{select_expr}", limit=max(1, min(limit, 500)), offset=max(0, offset),
-            order_by=sort, desc=order == "desc", search=(search or "")[:200] or None,
-        )
-    except Exception as exc:
-        Logger.error(f"{model_name} list failed: {{exc}}", exception=exc)
-        return JSONResponse({{"success": False, "message": "Could not load records"}}, status_code=500)
+        abort(422, "Unknown column", errors=[{{"sort": "Unknown column"}}])
+    query = dict(select=COLUMNS, order_by=sort, desc=order == "desc", search=(search or "")[:200] or None)
+    if page is not None:
+        return await {model_name}.paginate_async(page=page, per_page=per_page or limit, max_per_page=200, **query)
+    return await {model_name}.get_all_async(limit=max(1, min(limit, 500)), offset=max(0, offset), **query)
 
 
 @router.get("/{route_name}/{{id:int}}"{auth_arg})
 async def get_{route_name}_by_id(request: Request, id: int):
-    """Get a single {model_name} by ID"""
-    item = await {model_name}.get_by_id_async(id, select="{select_expr}")
-    if item is None:
-        return JSONResponse({{"success": False, "message": "Not found"}}, status_code=404)
-    return item
+    return await {model_name}.get_by_id_async(id, select=COLUMNS) or abort(404, "Not found")
 
 
 @router.post("/{route_name}", model={model_name}Create, csrf=True{auth_arg})
 async def create_{route_name}(request: Request, data: {model_name}Create):
-    """Create a new {model_name} record"""
-    input_data = data.model_dump(exclude_none=True)
-    try:
-        new_item = await {model_name}.insert_async(**input_data)
-        return JSONResponse({{"success": True, "message": "Created", "id": new_item.get("id")}}, status_code=201)
-    except Exception as exc:
-        Logger.error(f"{model_name} create failed: {{exc}}", exception=exc)
-        return JSONResponse({{"success": False, "message": "Could not create the record"}}, status_code=400)
+    item = await {model_name}.insert_async(**data.model_dump(exclude_none=True))
+    return JSONResponse({{"success": True, "message": "Created", "id": item.get("id")}}, status_code=201)
 
 
 @router.put("/{route_name}/{{id:int}}", model={model_name}Update, csrf=True{auth_arg})
 async def update_{route_name}(request: Request, id: int, data: {model_name}Update):
-    """Update an existing {model_name}"""
-    input_data = data.model_dump(exclude_unset=True, exclude_none=True)
-    if not input_data:
-        return JSONResponse({{"success": False, "message": "Nothing to update"}}, status_code=422)
-    try:
-        success = await {model_name}.update_async(id, **input_data)
-        if not success:
-            return JSONResponse({{"success": False, "message": "Not found"}}, status_code=404)
-        return {{"success": True, "message": "Saved"}}
-    except Exception as exc:
-        Logger.error(f"{model_name} update failed: {{exc}}", exception=exc)
-        return JSONResponse({{"success": False, "message": "Could not update the record"}}, status_code=400)
+    changes = data.model_dump(exclude_unset=True, exclude_none=True) or abort(422, "Nothing to update")
+    await {model_name}.update_async(id, **changes) or abort(404, "Not found")
+    return {{"success": True, "message": "Saved"}}
 
 
 @router.delete("/{route_name}/{{id:int}}", csrf=True{auth_arg})
 async def delete_{route_name}(request: Request, id: int):
-    """Delete a {model_name} record"""
-    try:
-        success = await {model_name}.delete_async(id)
-        if not success:
-            return JSONResponse({{"success": False, "message": "Not found"}}, status_code=404)
-        return {{"success": True, "message": "Deleted"}}
-    except Exception as exc:
-        Logger.error(f"{model_name} delete failed: {{exc}}", exception=exc)
-        return JSONResponse({{"success": False, "message": "Could not delete the record"}}, status_code=400)
+    await {model_name}.delete_async(id) or abort(404, "Not found")
+    return {{"success": True, "message": "Deleted"}}
 
 
 routes = router.get_routes()

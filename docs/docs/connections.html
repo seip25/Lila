@@ -181,7 +181,7 @@
         <strong>🧭 Choosing SQLite (WAL) vs PostgreSQL / MySQL (+ Redis):</strong>
         <ul class="list-disc ml-5 mt-2 space-y-1">
           <li><strong>SQLite (WAL):</strong> zero infrastructure, serialized in-process writes and fast concurrent reads — ideal for desktop apps, local-first tools, prototypes, and 1–2 worker web apps.</li>
-          <li><strong>PostgreSQL / MySQL (+ Redis):</strong> recommended when running multiple web workers (<code class="font-mono">WORKERS &gt; 1</code>), heavy concurrent write throughput, or shared multi-process state (<code class="font-mono">CACHE_DRIVER=redis</code> for sessions, cache, rate limits, and SSE/WebSocket fan-out).</li>
+          <li><strong>PostgreSQL / MySQL (+ Redis):</strong> recommended when running multiple web workers (<code class="font-mono">WORKERS &gt; 1</code>), heavy concurrent write throughput, or shared multi-process state (<code class="font-mono">CACHE_DRIVER=redis</code> for sessions, cache, rate limits, and SSE/WebSocket between servers).</li>
         </ul>
       </div>
       <div class="bg-gray-900 rounded-lg shadow-2xl font-mono text-sm overflow-hidden my-6">
@@ -199,7 +199,10 @@
             <code class="language-python">
 from lila.core.database import Database
 
-# SQLite (async, WAL). "test" -> test.sqlite next to the project.
+# DB_TYPE, DB_NAME, DB_HOST... from .env (SQLite by default)
+connection = Database.from_env()
+
+# Or written here. SQLite (async, WAL): "test" -> test.sqlite next to the project.
 config = {"type": "sqlite", "database": "test", "is_async": True}
 connection = Database(config=config)
 connection.connect()
@@ -221,6 +224,29 @@ mysql_connection.connect()
                 </pre>
         </div>
       </div>
+      <h3>Plain SQL</h3>
+      <p>
+        <code>all</code>, <code>one</code> and <code>run</code> take the SQL and its values: <code>?</code> with a list or
+        <code>:name</code> with a dict. Never put values inside the SQL text.
+      </p>
+      <div class="bg-gray-900 rounded-lg shadow-2xl font-mono text-sm overflow-hidden mb-4 mt-4">
+        <div class="editor-content bg-gray-900 dark:bg-black p-4">
+          <pre><code class="language-python">from app.connections import db
+from lila.core.errors import abort
+
+rows = await db.all("SELECT * FROM products WHERE price &gt; ?", [10])          # list of dicts
+product = await db.one("SELECT * FROM products WHERE id = ?", [id]) or abort(404)  # dict or None
+
+new = await db.run("INSERT INTO products (name) VALUES (?)", ["Tea"])
+new.id, new.count
+
+# Several writes that must succeed together
+async with db.write_transaction() as tx:
+    sale = await tx.run("INSERT INTO sales (total) VALUES (?)", [30])
+    await tx.run("UPDATE products SET stock = stock - 1 WHERE id = ?", [id])</code></pre>
+        </div>
+      </div>
+      <p>On PostgreSQL add <code>RETURNING id</code> to the INSERT to receive <code>new.id</code>.</p>
       <h3>Transaction Context Manager</h3>
       <p>
         Lila provides context managers that open a session, commit on success and roll back on

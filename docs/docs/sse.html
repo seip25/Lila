@@ -200,7 +200,7 @@ await notifications.publish({&quot;message&quot;: &quot;Invoice paid&quot;}, eve
         <li>Heartbeats every 15 s keep proxies from closing idle streams; disconnected clients are detected and cleaned up.</li>
         <li>Slow clients never block others: each subscriber has a bounded queue (oldest messages dropped).</li>
         <li>Responses are never gzipped/buffered and carry <code>X-Accel-Buffering: no</code> for Nginx.</li>
-        <li>With <code>CACHE_DRIVER=redis</code> messages reach subscribers in every worker (Redis pub/sub); otherwise they stay in the current process.</li>
+        <li>Messages reach the subscribers of every worker of the machine without Redis (Linux and macOS, up to 512 KB each). With several servers use <code>CACHE_DRIVER=redis</code>.</li>
         <li>Authenticate the stream like any route (<code>auth=True</code>, <code>roles=[...]</code>).</li>
       </ul>
       <h3 class="mt-8">3. Browser</h3>

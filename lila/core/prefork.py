@@ -196,7 +196,7 @@ class _Supervisor:
         return code
 
 
-def run_server(app: str = "main:app", *, workers: int = 1, preload: Optional[bool] = None, **options: Any) -> None:
+def run_server(app: Any = "main:app", *, workers: int = 1, preload: Optional[bool] = None, **options: Any) -> None:
     """``uvicorn.run`` for production, sharing memory between workers when possible.
 
     ``options`` are Uvicorn's (``host``, ``port``, ``log_level``...).
@@ -231,3 +231,11 @@ def run_server(app: str = "main:app", *, workers: int = 1, preload: Optional[boo
         gc.unfreeze()
     if code:
         sys.exit(code)
+
+
+if __name__ == "__main__":  # ``lila run`` replaces itself with this process
+    import json
+
+    from lila.core.prefork import run_server as _run_server
+
+    _run_server(**json.loads(sys.argv[1]))

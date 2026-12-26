@@ -15,9 +15,12 @@ import hashlib
 import asyncio
 import logging as py_logging
 from contextlib import asynccontextmanager
+from http import HTTPStatus
 from typing import Optional, List, Dict, Any, Union, Callable
 
+from sqlalchemy.exc import IntegrityError
 from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
 from starlette.routing import Route, Mount, WebSocketRoute, BaseRoute
 from starlette.staticfiles import StaticFiles  # noqa: F401 (re-export)
 from lila.core.static import LilaStaticFiles, bundled_js_response
@@ -32,6 +35,7 @@ from lila.core.config import (
     is_debug,
     server_logging_options,
 )
+from lila.core.errors import error_message, error_payload
 from lila.core.routing import Router
 from lila.core.responses import JSONResponse, HTMLResponse, StreamingResponse, FileResponse, Response
 from lila.core.middleware import (
@@ -361,6 +365,8 @@ class App(Starlette):
             middleware_stack.append(extra)
 
         exception_handlers = {
+            HTTPException: self._http_error_handler,
+            IntegrityError: self._conflict_handler,
             403: self._forbidden_handler,
             404: self._not_found_handler,
             405: self._method_not_allowed_handler,
@@ -415,6 +421,66 @@ class App(Starlette):
             exception_handlers=exception_handlers,
             lifespan=final_lifespan,
         )
+
+    def run(
+        self,
+        host: Optional[str] = None,
+        port: Optional[int] = None,
+        workers: Optional[Union[int, str]] = None,
+        **options: Any,
+    ) -> None:
+        """Starts the server; the last line of ``main.py``::
+
+            if __name__ == "__main__":
+                app.run()
+
+        ``HOST``, ``PORT``, ``WORKERS`` and ``DEBUG`` come from ``.env``. With
+        ``DEBUG=True`` it reloads when a file changes; otherwise it is the
+        production server of ``lila run``. ``options`` are Uvicorn's.
+        """
+        from lila.core.config import server_graceful_timeout, worker_count
+        from lila.core.prefork import run_server
+
+        host = host or str(ENV_CONFIG.get("HOST", "127.0.0.1") or "127.0.0.1")
+        port = int(port or ENV_CONFIG.get("PORT", 8000) or 8000)
+        count = worker_count(workers)
+        target = self._import_name()
+        grace = server_graceful_timeout()
+
+        if self._is_debug and target:
+            import uvicorn
+
+            uvicorn.run(target, **{
+                "host": host, "port": port, "reload": True, "timeout_graceful_shutdown": min(grace, 3), **options,
+            })
+            return
+
+        if count > 1 and not target:
+            print("[Lila] app.run() starts one worker: call it from the file that creates the app.", file=sys.stderr)
+            count = 1
+        access_log, log_level = server_logging_options(debug=self._is_debug)
+        print(f"🚀 Lila on http://{host}:{port} ({count} worker(s))", flush=True)
+        run_server(target or self, workers=count, **{
+            "host": host, "port": port, "access_log": access_log, "log_level": log_level,
+            "timeout_graceful_shutdown": grace, **options,
+        })
+
+    def _import_name(self) -> Optional[str]:
+        """``"main:app"`` when this app was created by the file being run.
+
+        That file is loaded as ``__main__``; registering it under its own name
+        too keeps the server from importing it (and building the app) twice.
+        """
+        main = sys.modules.get("__main__")
+        path = getattr(main, "__file__", None)
+        name = next((key for key, value in vars(main).items() if value is self), None) if main else None
+        if not path or not name:
+            return None
+        module = os.path.splitext(os.path.basename(path))[0]
+        if os.path.dirname(os.path.abspath(path)) != os.getcwd() or not module.isidentifier():
+            return None
+        sys.modules.setdefault(module, main)
+        return f"{module}:{name}"
 
     # ──────────────────────────────────────────────────────────────────────────
     # Routing helpers
@@ -881,15 +947,20 @@ class App(Starlette):
         title_key: str,
         fallback_heading: str,
         headers: Optional[dict] = None,
+        message: Optional[str] = None,
     ):
         from lila.core.templates import render
 
         try:
             project_tpl = get_base_path("resources", "html", f"{status_code}.jinja")
-            template_name = str(status_code) if os.path.isfile(project_tpl) else f"lila/{status_code}"
+            if os.path.isfile(project_tpl):
+                template_name = str(status_code)
+            else:
+                template_name = f"lila/{status_code if status_code in (403, 404, 405, 500) else 'error'}"
             return render(
                 request,
                 template_name,
+                {"status_code": status_code, "heading": fallback_heading, "error_message": message},
                 status_code=status_code,
                 title=title_key,
                 robots="noindex",
@@ -898,15 +969,44 @@ class App(Starlette):
         except Exception:
             return HTMLResponse(f"<h1>{status_code} - {fallback_heading}</h1>", status_code=status_code, headers=headers)
 
+    async def _http_error_handler(self, request, exc):
+        """abort() and HTTPException with any other status."""
+        code = exc.status_code
+        headers = getattr(exc, "headers", None)
+        if code < 200 or code in (204, 304):  # no body allowed
+            return Response(status_code=code, headers=headers)
+        try:
+            phrase = HTTPStatus(code).phrase
+        except ValueError:
+            phrase = "Error"
+        if self._wants_json(request):
+            return JSONResponse(error_payload(exc, phrase), status_code=code, headers=headers)
+        return self._render_error_page(request, code, phrase, phrase, headers=headers, message=error_message(exc))
+
+    async def _conflict_handler(self, request, exc):
+        """Duplicate keys and broken references the route did not check itself."""
+        from lila.core.logger import Logger
+        from lila.core.translate import Translate
+
+        Logger.error(f"Data conflict on {request.url.path}: {exc.orig}")
+        text = Translate.t(
+            "data_conflict", request=request, default="The record already exists or is linked to other data"
+        )
+        if self._wants_json(request):
+            return JSONResponse({"success": False, "message": text}, status_code=409)
+        return self._render_error_page(request, 409, "Conflict", "Conflict", message=text)
+
     async def _forbidden_handler(self, request, exc):
         if self._wants_json(request):
-            return JSONResponse({"success": False, "message": "Forbidden"}, status_code=403)
-        return self._render_error_page(request, 403, "forbidden", "Forbidden")
+            return JSONResponse(error_payload(exc, "Forbidden"), status_code=403, headers=getattr(exc, "headers", None))
+        return self._render_error_page(request, 403, "forbidden", "Forbidden", message=error_message(exc))
 
     async def _not_found_handler(self, request, exc):
         if self._wants_json(request):
-            return JSONResponse({"success": False, "message": "Resource not found"}, status_code=404)
-        return self._render_error_page(request, 404, "not_found", "Not Found")
+            return JSONResponse(
+                error_payload(exc, "Resource not found"), status_code=404, headers=getattr(exc, "headers", None)
+            )
+        return self._render_error_page(request, 404, "not_found", "Not Found", message=error_message(exc))
 
     async def _server_error_handler(self, request, exc):
         from lila.core.logger import Logger
@@ -948,6 +1048,9 @@ class App(Starlette):
             reset_shutdown()
         except Exception:
             pass
+        from lila.core import local_bus
+
+        local_bus.start()  # several workers: SSE/WebSocket messages between them
         try:
             self._mount_observability()
         except Exception:
@@ -989,6 +1092,12 @@ class App(Starlette):
             from lila.core.sse import signal_shutdown
 
             signal_shutdown()
+        except Exception:
+            pass
+        try:
+            from lila.core import local_bus
+
+            local_bus.stop()
         except Exception:
             pass
         for hook in list(_SHUTDOWN_HOOKS):

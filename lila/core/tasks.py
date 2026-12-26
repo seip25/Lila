@@ -55,7 +55,10 @@ CREATE INDEX IF NOT EXISTS ix_tasks_ready ON tasks (status, run_at);
 """
 
 _REGISTRY: Dict[str, "Task"] = {}
-_WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
+
+
+def _worker_id() -> str:  # not a constant: forked workers would share it
+    return f"{socket.gethostname()}:{os.getpid()}"
 
 
 def _conn():
@@ -188,9 +191,9 @@ def resolve(name: str) -> Callable:
     return obj.func if isinstance(obj, Task) else obj
 
 
-async def run_one(worker_id: str = _WORKER_ID) -> Optional[str]:
+async def run_one(worker_id: Optional[str] = None) -> Optional[str]:
     """Claims and runs one task. Returns its final state or None if idle."""
-    job = await asyncio.to_thread(_claim, worker_id)
+    job = await asyncio.to_thread(_claim, worker_id or _worker_id())
     if job is None:
         return None
     backoff = 5.0
@@ -251,7 +254,7 @@ async def _consumer(index: int) -> None:
     idle = 0.2
     while True:
         try:
-            state = await run_one(f"{_WORKER_ID}#{index}")
+            state = await run_one(f"{_worker_id()}#{index}")
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # pragma: no cover - defensive

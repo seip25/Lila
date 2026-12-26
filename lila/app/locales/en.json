@@ -31,6 +31,8 @@
   "go_back_home": "Go Back Home",
   "not_found": "Page Not Found",
   "page_not_found_desc": "The page you are looking for might have been moved, deleted, or does not exist.",
+  "data_conflict": "The record already exists or is linked to other data.",
+  "error_page_desc": "The request could not be completed.",
   "name": "Name",
   "full_name": "Full Name",
   "home": "Home",

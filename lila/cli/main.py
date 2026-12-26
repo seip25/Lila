@@ -131,19 +131,26 @@ def run(
 
     shutdown_timeout = server_graceful_timeout(graceful_timeout if isinstance(graceful_timeout, int) else None)
     typer.secho(f"🚀 Lila v{__import__('lila').__version__} on http://{bind_host}:{bind_port} ({workers} worker(s))", fg=typer.colors.CYAN)
+    options = dict(
+        app="main:app",
+        host=bind_host,
+        port=bind_port,
+        workers=workers,
+        preload=preload if isinstance(preload, bool) else None,
+        proxy_headers=proxy_headers,
+        forwarded_allow_ips=forwarded_allow_ips,
+        access_log=use_access_log,
+        log_level=resolved_log_level,
+        timeout_graceful_shutdown=shutdown_timeout,
+    )
+    if os.name == "posix" and sys.argv[1:2] == ["run"]:
+        # Same process id, without the ~8 MB of the command line tools.
+        import json
+
+        sys.stdout.flush()
+        os.execv(sys.executable, [sys.executable, "-m", "lila.core.prefork", json.dumps(options)])
     try:
-        run_server(
-            "main:app",
-            host=bind_host,
-            port=bind_port,
-            workers=workers,
-            preload=preload if isinstance(preload, bool) else None,
-            proxy_headers=proxy_headers,
-            forwarded_allow_ips=forwarded_allow_ips,
-            access_log=use_access_log,
-            log_level=resolved_log_level,
-            timeout_graceful_shutdown=shutdown_timeout,
-        )
+        run_server(**options)
     finally:
         signal_shutdown()
 

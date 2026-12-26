@@ -584,6 +584,28 @@ app = App(routes=[users_router], openapi=True)
                 </div>
             </div>
 
+            <h3>Answering with an Error</h3>
+
+            <p>
+                <code class="code-inline">abort(status, message)</code> ends the route. API clients receive
+                <code class="code-inline">{"success": false, "message": "..."}</code> and browsers the error page.
+                Any other exception is logged and answered with a generic 500, so routes do not need
+                <code class="code-inline">try/except</code>.
+            </p>
+
+            <div class="bg-gray-900 rounded-lg shadow-2xl font-mono text-sm overflow-hidden mb-4 mt-4">
+                <div class="editor-content bg-gray-900 dark:bg-black p-4">
+                    <pre><code class="language-python">from lila.core.errors import abort
+
+@router.get("/companies/{id:int}")
+async def company(request: Request, id: int):
+    return await db.one("SELECT * FROM companies WHERE id = ?", [id]) or abort(404, "Unknown company")
+
+# In a form: the text appears under the field
+abort(422, "Check the form", errors=[{"email": "Already registered"}])</code></pre>
+                </div>
+            </div>
+
             <h3>Importing Routes in main.py</h3>
 
             <p>

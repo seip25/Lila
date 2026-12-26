@@ -27,6 +27,14 @@ _PENDING_QUERIES: Dict[str, "asyncio.Task"] = {}
 _WRITES: Dict[str, int] = {}
 
 
+async def invalidate_tables_async(tables: Any) -> None:
+    """Forgets the cached reads of these tables (they were written with raw SQL)."""
+    for table in tables:
+        prefix = f"model:{table}"
+        _WRITES[prefix] = _WRITES.get(prefix, 0) + 1
+        await Cache.delete_async(f"{prefix}:*")
+
+
 def _cacheable(value: Any) -> bool:
     return isinstance(value, (dict, list, str, int, float, bool))
 

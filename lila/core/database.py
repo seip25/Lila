@@ -10,7 +10,8 @@ import os
 import re
 import asyncio
 import weakref
-from typing import Optional, Any, Union, Dict, List
+from functools import lru_cache
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Union
 from contextlib import contextmanager, asynccontextmanager
 
 from sqlalchemy import create_engine, MetaData, text, event, inspect as sa_inspect
@@ -19,7 +20,7 @@ from sqlalchemy.schema import CreateColumn
 from sqlalchemy.orm import DeclarativeBase, sessionmaker, Session
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 
-from lila.core.config import ENV_CONFIG, get_data_path
+from lila.core.config import ConfigLoader, ENV_CONFIG, get_data_path
 from lila.core.logger import Logger
 
 
@@ -28,6 +29,104 @@ _WRITE_SQL = re.compile(
     r"|^\s*WITH\b[\s\S]*?\b(?:INSERT|UPDATE|DELETE|REPLACE)\b",
     re.IGNORECASE,
 )
+
+
+_WRITTEN_TABLE = re.compile(
+    r"\b(?:INSERT\s+(?:OR\s+\w+\s+|IGNORE\s+)?INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)"
+    r"\s+(?:ONLY\s+)?[\"`\[]?(\w+)",
+    re.IGNORECASE,
+)
+_INSERT_SQL = re.compile(r"^\s*(?:INSERT|REPLACE)\b", re.IGNORECASE)
+# Quoted text, comments and ``?`` placeholders of a statement.
+_SQL_TOKENS = re.compile(r"('(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`[^`]*`|--[^\n]*|/\*[\s\S]*?\*/|\?)")
+
+SqlParams = Union[Sequence[Any], Dict[str, Any], None]
+
+
+@lru_cache(maxsize=512)
+def _named_sql(sql: str) -> Any:
+    """``text()`` of a statement with ``:name`` parameters."""
+    return text(sql)
+
+
+@lru_cache(maxsize=512)
+def _positional_sql(sql: str) -> tuple:
+    """``(text(), count)`` of a statement with ``?``; quoted text is left alone."""
+    count = 0
+    parts = []
+    for token in _SQL_TOKENS.split(sql):
+        if token == "?":
+            parts.append(f":p{count}")
+            count += 1
+        else:
+            parts.append(token.replace(":", "\\:"))
+    return text("".join(parts)), count
+
+
+def _bind(sql: str, params: SqlParams) -> tuple:
+    """``(statement, values)`` for SQLAlchemy from ``?`` + list or ``:name`` + dict."""
+    if not isinstance(sql, str):  # a select()/insert() of SQLAlchemy
+        return sql, params or None
+    if params is None or isinstance(params, dict):
+        return _named_sql(sql), params or None
+    if isinstance(params, (str, bytes)) or not isinstance(params, (list, tuple)):
+        raise TypeError("SQL parameters go in a list (?) or a dict (:name)")
+    statement, count = _positional_sql(sql)
+    if params and all(isinstance(row, (list, tuple)) for row in params):  # many rows
+        rows = params
+    elif params and all(isinstance(row, dict) for row in params):
+        return _named_sql(sql), list(params)
+    else:
+        rows = [params]
+    for row in rows:
+        if len(row) != count:
+            raise ValueError(f"the SQL has {count} '?' but got {len(row)} values")
+    values = [{f"p{i}": value for i, value in enumerate(row)} for row in rows]
+    return statement, (values if rows is params else values[0]) or None
+
+
+class Written(NamedTuple):
+    """What ``run()`` did: ``id`` of the inserted row and ``count`` of rows changed."""
+
+    id: Any
+    count: int
+
+
+def _written(result: Any, sql: Any) -> Written:
+    if result.returns_rows:  # INSERT ... RETURNING id
+        rows = result.fetchall()
+        return Written(rows[0][0] if rows else None, len(rows))
+    count = max(0, int(result.rowcount or 0))
+    new_id = None
+    if count == 1:
+        try:
+            if not isinstance(sql, str):
+                new_id = result.inserted_primary_key[0]
+            elif _INSERT_SQL.match(sql):
+                new_id = result.lastrowid
+        except Exception:  # not an insert, or a driver without it (PostgreSQL): use RETURNING
+            pass
+    return Written(new_id or None, count)
+
+
+class DatabaseSession(AsyncSession):
+    """Session of ``transaction()``: also reads and writes plain SQL."""
+
+    async def all(self, sql: Any, params: SqlParams = None) -> List[Dict[str, Any]]:
+        statement, values = _bind(sql, params)
+        return [dict(row) for row in (await self.execute(statement, values)).mappings().all()]
+
+    async def one(self, sql: Any, params: SqlParams = None) -> Optional[Dict[str, Any]]:
+        statement, values = _bind(sql, params)
+        row = (await self.execute(statement, values)).mappings().first()
+        return dict(row) if row is not None else None
+
+    async def run(self, sql: Any, params: SqlParams = None) -> Written:
+        statement, values = _bind(sql, params)
+        written = _written(await self.execute(statement, values), sql)
+        if isinstance(sql, str):
+            self.info.setdefault("lila_tables", set()).update(_WRITTEN_TABLE.findall(sql))
+        return written
 
 
 # Every Database of this process, so the server can close them before a fork.
@@ -105,6 +204,23 @@ class Database:
         }
         self.is_async = True
 
+    @classmethod
+    def from_env(cls, **overrides: Any) -> "Database":
+        """Connected database from the ``DB_*`` variables of ``.env`` (SQLite by default).
+
+        ``overrides`` win over ``.env``: ``Database.from_env(database="reports")``.
+        """
+        ConfigLoader.load()
+        kind = str(overrides.get("type") or ENV_CONFIG.get("DB_TYPE", "sqlite") or "sqlite").lower().strip()
+        config: Dict[str, Any] = {
+            "type": kind,
+            "database": ENV_CONFIG.get("DB_NAME", ENV_CONFIG.get("DB_DATABASE", "lila")) or "lila",
+            "is_async": True,
+        }
+        database = cls(config={**config, **overrides})  # host, user... are read from DB_* on connect
+        database.connect()
+        return database
+
     def run_sync(self, coro):
         """Runs an async DB coroutine from sync code on a persistent loop.
 
@@ -179,6 +295,7 @@ class Database:
             )
             self.SessionLocal = async_sessionmaker(
                 bind=self.engine,
+                class_=DatabaseSession,
                 autoflush=False,
                 expire_on_commit=False,
             )
@@ -261,6 +378,7 @@ class Database:
             )
             self.SessionLocal = async_sessionmaker(
                 bind=self.engine,
+                class_=DatabaseSession,
                 autoflush=False,
                 expire_on_commit=False,
             )
@@ -300,6 +418,7 @@ class Database:
             )
             self.SessionLocal = async_sessionmaker(
                 bind=self.engine,
+                class_=DatabaseSession,
                 autoflush=False,
                 expire_on_commit=False,
             )
@@ -363,7 +482,42 @@ class Database:
         if reader is not None:
             reader.close()
 
-    async def read_async(self, stmt: Any, params: Optional[dict] = None) -> List[Dict[str, Any]]:
+    async def all(self, sql: Any, params: SqlParams = None) -> List[Dict[str, Any]]:
+        """Rows of a SELECT as dicts::
+
+            rows = await db.all("SELECT * FROM products WHERE price > ?", [10])
+            rows = await db.all("SELECT * FROM products WHERE price > :min", {"min": 10})
+        """
+        statement, values = _bind(sql, params)
+        return await self.read_async(statement, values)
+
+    async def one(self, sql: Any, params: SqlParams = None) -> Optional[Dict[str, Any]]:
+        """First row of a SELECT as a dict, or ``None``."""
+        statement, values = _bind(sql, params)
+        rows = await self.read_async(statement, values, _first=True)
+        return rows[0] if rows else None
+
+    async def run(self, sql: Any, params: SqlParams = None) -> Written:
+        """INSERT/UPDATE/DELETE in its own transaction. Returns ``id`` and ``count``::
+
+            new = await db.run("INSERT INTO products (name) VALUES (?)", ["Tea"])
+            new.id
+
+        A list of lists writes many rows. For several statements that must
+        succeed together use ``async with db.write_transaction() as tx`` and
+        ``tx.run(...)``, ``tx.one(...)``, ``tx.all(...)``.
+        """
+        async with self.write_transaction() as session:
+            return await session.run(sql, params)
+
+    async def _forget_cached(self, tables: Any) -> None:
+        """Raw SQL changed these tables: the models must not serve old rows."""
+        from lila.core.base_model import invalidate_tables_async
+
+        await invalidate_tables_async(tables)
+
+    async def read_async(self, stmt: Any, params: Optional[dict] = None, *, _first: bool = False
+    ) -> List[Dict[str, Any]]:
         """Runs a SELECT (SQLAlchemy Core/ORM columns or ``text()``) and returns dicts.
 
         The fastest way to read: on SQLite short queries run without changing
@@ -374,12 +528,15 @@ class Database:
             self.connect()
         reader = self._inline_reader()
         if reader is not None:
-            rows = reader.fetch(stmt, params)
+            rows = reader.fetch(stmt, params, first=_first)
             if rows is not None:
                 return rows
         async with self.engine.connect() as conn:
-            result = await conn.execute(stmt, params or {})
-            return [dict(row) for row in result.mappings().all()]
+            found = (await conn.execute(stmt, params or {})).mappings()
+            if _first:
+                row = found.first()
+                return [dict(row)] if row is not None else []
+            return [dict(row) for row in found.all()]
 
     # --------------------------------------------------------------------------
     # Transactions
@@ -396,6 +553,9 @@ class Database:
         except Exception as exc:
             await session.rollback()
             raise exc
+        else:
+            if session.info.get("lila_tables"):
+                await self._forget_cached(session.info["lila_tables"])
         finally:
             await session.close()
 

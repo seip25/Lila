@@ -157,6 +157,8 @@ class Translate:
 
     BUILTIN_LOCALES = {
         "en": {
+            "data_conflict": "The record already exists or is linked to other data.",
+            "error_page_desc": "The request could not be completed.",
             "login": "Welcome Back",
             "sign_in": "Sign In",
             "sign_in_desc": "Sign in to your account",
@@ -230,6 +232,8 @@ class Translate:
             "sign_out": "Sign Out",
         },
         "es": {
+            "data_conflict": "El registro ya existe o está vinculado a otros datos.",
+            "error_page_desc": "No se pudo completar la solicitud.",
             "login": "Bienvenido de nuevo",
             "sign_in": "Iniciar Sesión",
             "sign_in_desc": "Inicia sesión en tu cuenta",
@@ -303,6 +307,8 @@ class Translate:
             "sign_out": "Cerrar Sesión",
         },
         "pt": {
+            "data_conflict": "O registro já existe ou está vinculado a outros dados.",
+            "error_page_desc": "Não foi possível concluir a solicitação.",
             "login": "Bem-vindo de volta",
             "sign_in": "Entrar",
             "sign_in_desc": "Entre na sua conta",
@@ -376,6 +382,8 @@ class Translate:
             "sign_out": "Sair",
         },
         "zh": {
+            "data_conflict": "记录已存在或与其他数据关联。",
+            "error_page_desc": "无法完成该请求。",
             "login": "欢迎回来",
             "sign_in": "登录",
             "sign_in_desc": "登录您的账户",

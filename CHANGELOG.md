@@ -12,18 +12,28 @@ All notable changes to Lila Framework. The format follows
 - **`BaseModel.update_if_async(id, expected, values)`**: atomic compare-and-set.
 - **`TwoFactor.use_backup_code_async(row, code)`**: verifies and spends a recovery code in one step.
 - **`Database.read_async(stmt, params)`**: runs a SELECT and returns dicts, with the same fast path as the models.
-- **Workers that share memory (`lila run -w 2`, Linux)**: the app is loaded once and the workers are forked from it. Two workers of a small project went from 184 to 104 MB of real memory (PSS). Turn it off with `--no-preload` or `LILA_PRELOAD=False`; it is skipped by itself when the app starts threads while it is imported. Projects that start with `python main.py` keep the old start until they replace `uvicorn.run(..., workers=workers)` with `lila.core.prefork.run_server(...)`.
+- **Workers that share memory (`lila run -w 2`, Linux)**: the app is loaded once and the workers are forked from it. Two workers of a small project went from 184 to 104 MB of real memory (PSS). Turn it off with `--no-preload` or `LILA_PRELOAD=False`; it is skipped by itself when the app starts threads while it is imported.
+- **SSE and WebSocket between workers without Redis**: `Channel.publish` and `WebSocketHub.broadcast` reach the clients of every worker of the machine (Linux, macOS). Messages travel in 2 MB of shared memory and a Unix socket wakes the other workers: no threads and no polling. Before, a client only received what was published in its own worker.
+- **`abort(status, message)`** (`lila.core.errors`): ends a route with an error, as JSON for APIs and as a page for browsers.
+- **Plain SQL: `db.all`, `db.one`, `db.run`** (and the same methods in `transaction()` / `write_transaction()`), with `?` + list or `:name` + dict. `run` returns `.id` and `.count` and invalidates the model cache of the table. Reads take the fast path: 414 to 9,189 per second against `transaction()` + `execute(text(...))`, with 30 at the same time on SQLite.
+- **`app.run()`**: `main.py` ends with one line. It reloads with `DEBUG=True` and shares memory between workers in production. Older projects can replace their `main()` function with it.
+- **`Database.from_env()`**: replaces the configuration block of `app/connections.py`.
 
 ### Changed
 
 - **`CACHE_DRIVER=sqlite`**: async reads and writes that arrive together travel in one batch and one transaction. In a benchmark with 2 workers, requests with a rate limit went from about 4,000 to 12,000-13,000 per second and their p99 from 740 ms to 8-32 ms.
 
+- **`lila run` uses about 8 MB less** (82 to 74 MB with one worker, Linux/macOS): it replaces itself with a process without the command line tools.
+- **`HTTPException`** with any status answers JSON to API clients and keeps its text on 403/404 (it was replaced by "Resource not found"). An uncaught `IntegrityError` answers 409 instead of 500.
+- **`lila crud`** writes shorter API files, without a `try/except` in every route. Duplicates answer 409 (it was 400).
 - **SQLite model reads**: short reads run in the event loop instead of crossing to an `aiosqlite` thread, where the threads fought for the GIL. With 30 connections and queries that are not cached: 340 to 2,240 requests per second with one worker, 1,130 to 3,470 with two. A read longer than `DB_INLINE_READ_MS` (15) moves to a thread.
 - **Memory cache**: expired entries are dropped once per second, not only when the cache is full.
 - **Desktop**: the window opens sooner (0.91 to 0.66 s in a test on Windows): it no longer polls the port, and the window library loads while the server starts.
 
 ### Fixed
 
+- **WebSocket with Redis and several hubs**: a broadcast of one hub also reached the clients of the other hubs.
+- **`Depends`**: when a dependency failed, the generators already open were not closed.
 - **Desktop shutdown**: closing the window ended the process before `on_shutdown` ran and the database was closed. This applies to `lila desktop dev` and to new builds. The app can also be opened again as soon as it has closed its database; before the process ended, a new start was ignored.
 - **Model cache**: a read that started before a write could store its old result after it, and the next reads got it for up to `MODEL_CACHE_TTL` seconds.
 - **`MODEL_CACHE_TTL=0`** turns the model cache off; it was treated as 5.

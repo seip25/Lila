@@ -1,14 +1,18 @@
 """Lila Framework v2.0.0 Simplified WebSocket Engine.
-Event-driven WebSocketHub with declarative decorators, rooms, broadcast,
-and zero-overhead Redis Pub/Sub scaling.
+Event-driven WebSocketHub with declarative decorators, rooms and broadcast.
+Broadcasts reach the clients of every worker of the machine
+(``lila.core.local_bus``); ``CACHE_DRIVER=redis`` also reaches other servers.
 """
 
 import asyncio
+import itertools
 import time
-import uuid
 import threading
+import uuid
+import weakref
 from typing import Set, Dict, Callable, Optional, Any
 from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
+from lila.core import local_bus
 from lila.core.logger import Logger
 from lila.core.responses import orjson_dumps, orjson_loads
 from lila.core.cache import Cache, has_redis
@@ -28,21 +32,50 @@ class WebSocketHub:
         async def allow(websocket, room):
             user = websocket.scope.get("session_user")
             return not room.startswith("user:") or room == f"user:{user['id']}"
+
+    A hub is matched with the same hub of the other workers by ``name``. Without
+    one, by the order in which the app creates its hubs at import time. A hub
+    created later (inside a route) needs a ``name`` to be shared.
     """
 
-    def __init__(self):
+    _hubs: "weakref.WeakValueDictionary[str, WebSocketHub]" = weakref.WeakValueDictionary()
+    _numbers = itertools.count()
+
+    def __init__(self, name: Optional[str] = None):
+        if name is None:
+            # The order is only the same in every worker while the app is imported.
+            name = f"!{uuid.uuid4().hex}" if local_bus.is_serving() else f"#{next(WebSocketHub._numbers)}"
+        self.name = name
+        WebSocketHub._hubs[self.name] = self
         self.active_connections: Set[WebSocket] = set()
         self.rooms: Dict[str, Set[WebSocket]] = {}
         self.client_rooms: Dict[WebSocket, Set[str]] = {}
         self.event_handlers: Dict[str, Callable] = {}
         self.connect_handlers: list = []
         self.disconnect_handlers: list = []
-        self.worker_id = uuid.uuid4().hex
         self.loop = None
         self._pubsub_started = False
         self._send_locks: Dict[WebSocket, asyncio.Lock] = {}
         self._bg_tasks: Set[asyncio.Task] = set()
         self.join_guard: Optional[Callable] = None
+
+    @property
+    def worker_id(self) -> str:
+        from lila.core.sse import process_id
+
+        return process_id()
+
+    @classmethod
+    def _from_worker(cls, packet: dict) -> None:
+        """Broadcast made in another worker of this machine."""
+        hub = cls._hubs.get(packet["hub"])
+        if hub is None or not hub.active_connections:
+            return
+        task = asyncio.get_running_loop().create_task(
+            hub._local_broadcast(packet["event"], packet["data"], room=packet["room"])
+        )
+        hub._bg_tasks.add(task)
+        task.add_done_callback(hub._bg_tasks.discard)
 
     def _ensure_pubsub(self) -> None:
         """Starts the Redis listener lazily (Redis may be configured after import)."""
@@ -74,6 +107,7 @@ class WebSocketHub:
                             payload = orjson_loads(msg["data"])
                             if (
                                 payload.get("worker_id") != self.worker_id
+                                and payload.get("hub", self.name) == self.name
                                 and self.loop
                                 and self.loop.is_running()
                             ):
@@ -276,13 +310,17 @@ class WebSocketHub:
         # 1. Broadcast locally
         count = await self._local_broadcast(event, data, room=room, exclude=exclude)
 
-        # 2. Publish to Redis if available
+        # 2. The other workers of this machine
+        local_bus.publish("ws", {"hub": self.name, "event": event, "data": data, "room": room})
+
+        # 3. Publish to Redis if available
         if Cache._get_driver() == "redis":
             r = await Cache._get_redis_async()
             if r is not None:
                 try:
                     pubsub_payload = orjson_dumps({
                         "worker_id": self.worker_id,
+                        "hub": self.name,
                         "event": event,
                         "data": data,
                         "room": room,
@@ -352,6 +390,8 @@ class WebSocketHub:
 
 
 # Global default hub instance
-ws = WebSocketHub()
+ws = WebSocketHub("default")
 WebSocketManager = WebSocketHub
+
+local_bus.on_message("ws", WebSocketHub._from_worker)
 

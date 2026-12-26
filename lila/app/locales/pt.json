@@ -31,6 +31,8 @@
   "go_back_home": "Voltar ao Início",
   "not_found": "Página não encontrada",
   "page_not_found_desc": "A página que você procura pode ter sido movida, excluída ou não existir.",
+  "data_conflict": "O registro já existe ou está vinculado a outros dados.",
+  "error_page_desc": "Não foi possível concluir a solicitação.",
   "name": "Nome",
   "full_name": "Nome Completo",
   "home": "Início",

@@ -31,6 +31,8 @@
   "go_back_home": "返回首页",
   "not_found": "页面未找到",
   "page_not_found_desc": "您查找的页面可能已被移动、删除或不存在。",
+  "data_conflict": "记录已存在或与其他数据关联。",
+  "error_page_desc": "无法完成该请求。",
   "name": "姓名",
   "full_name": "全名",
   "home": "首页",

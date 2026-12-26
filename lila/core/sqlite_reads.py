@@ -68,7 +68,9 @@ class InlineReader:
         while len(self._slow) > _SLOW_MAX:
             self._slow.popitem(last=False)
 
-    def fetch(self, stmt: Any, params: Optional[dict] = None) -> Optional[List[Dict[str, Any]]]:
+    def fetch(
+        self, stmt: Any, params: Optional[dict] = None, first: bool = False
+    ) -> Optional[List[Dict[str, Any]]]:
         """Rows as dicts, or ``None`` when the caller must use the async engine."""
         expired = False
         deadline = time.perf_counter() + self.budget
@@ -86,6 +88,9 @@ class InlineReader:
                     result = conn.execute(stmt, params) if params else conn.execute(stmt)
                     if not result.returns_rows:
                         return None
+                    if first:
+                        row = result.mappings().first()
+                        return [dict(row)] if row is not None else []
                     return [dict(row) for row in result.mappings().all()]
                 finally:
                     raw.set_progress_handler(None, 0)

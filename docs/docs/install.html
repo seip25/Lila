@@ -244,7 +244,7 @@
           </div>
           <div class="editor-content bg-gray-900 dark:bg-black">
             <pre><code class="language-python">
-from app.config import DEBUG, HOST, PORT, WORKERS
+from app.config import DEBUG
 from app.routes.web.index import router as web_router
 from app.routes.api.index import router as api_router
 from lila.core.app import App
@@ -265,6 +265,9 @@ app = App(
     openapi=True,         # Mounts /openapi.json and Swagger UI at /docs
     debug_html=DEBUG,     # Mounts GET/DELETE /debug in debug mode
 )
+
+if __name__ == "__main__":
+    app.run()             # HOST, PORT, WORKERS and DEBUG from .env
             </code></pre>
           </div>
         </div>
