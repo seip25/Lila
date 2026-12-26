@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import typer
 from typing import Optional
 
-app = typer.Typer(help="Lila Deploy CLI — Generate production deployment configurations for Linux (systemd, Nginx) and Windows Server.")
+app = typer.Typer(help="Upload the project to a server by SSH, or write the production files for Linux (systemd, Nginx) and Windows Server.")
 
 
 def _safe_token(value: Optional[str], fallback: str, allowed: str = "-_.@") -> str:
@@ -293,6 +293,18 @@ lila run --host 127.0.0.1 --port {port} -w {workers} --proxy-headers
     }
 
 
+def _run_or_exit(func, *args, **kwargs) -> None:
+    from lila.cli.deploy_ssh import DeployError
+
+    try:
+        code = func(*args, **kwargs)
+    except DeployError as exc:
+        typer.secho(f"✗ {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1)
+    if code:
+        raise typer.Exit(code=code)
+
+
 @app.callback(invoke_without_command=True)
 def deploy(
     ctx: typer.Context,
@@ -307,9 +319,10 @@ def deploy(
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags"),
 ):
     """
-    Generates production deployment files for Linux (systemd, Nginx) and Windows Server.
+    Uploads the project to a server (`lila deploy ssh`) or, with options, writes the
+    production files for Linux (systemd, Nginx) and Windows Server.
 
-    For a guided install on a Linux server run: sudo lila deploy setup
+    Already signed in to the server with the project there? sudo lila deploy setup
     """
     if ctx.invoked_subcommand is not None:
         return
@@ -319,9 +332,17 @@ def deploy(
 
     ConfigLoader.load()
 
-    from lila.cli._prompts import ask_confirm, ask_int, ask_text, banner, is_interactive
+    from lila.cli._prompts import ask_choice, ask_confirm, ask_int, ask_text, banner, is_interactive
 
     if is_interactive(yes) and not any((domain, port, user, group, workers, service_name, with_worker)):
+        if ask_choice("Lila Deploy", [
+            ("ssh", "Upload this project to my server by SSH (lila deploy ssh)"),
+            ("files", "Only write the systemd, Nginx and Windows files here"),
+        ]) == "ssh":
+            from lila.cli.deploy_ssh import run_ssh_deploy
+
+            _run_or_exit(run_ssh_deploy)
+            return
         banner("Lila Deploy", "Writes the systemd, Nginx and Windows files. On the server, `sudo lila deploy setup` installs them.")
         app_url = str(ENV_CONFIG.get("APP_URL", "") or "")
         domain = ask_text("Domain", default=urlparse(app_url).hostname or "localhost")
@@ -413,6 +434,59 @@ def setup(
     from lila.cli.deploy_setup import run_setup
 
     run_setup(project_dir, assume_yes=yes, dry_run=dry_run)
+
+
+@app.command("ssh")
+def ssh(
+    server: Optional[str] = typer.Argument(None, help="user@host (asked, or remembered from the last time)"),
+    host: Optional[str] = typer.Option(None, "--host", help="Server address or an alias of ~/.ssh/config"),
+    user: Optional[str] = typer.Option(None, "--user", "-u", help="SSH user"),
+    ssh_port: Optional[int] = typer.Option(None, "--ssh-port", "-P", help="SSH port (default: 22)"),
+    key: Optional[str] = typer.Option(None, "--key", "-i", help="SSH private key file"),
+    path: Optional[str] = typer.Option(None, "--path", help="Folder on the server (default: /var/www/<service>)"),
+    domain: Optional[str] = typer.Option(None, "--domain", "-d", help="Site domain (default: from APP_URL)"),
+    www: Optional[bool] = typer.Option(None, "--www/--no-www", help="Also answer on www.<domain>"),
+    service: Optional[str] = typer.Option(None, "--service", "-s", help="systemd service (default: SERVICE_NAME)"),
+    port: Optional[int] = typer.Option(None, "--port", "-p", help="Internal port, for a server without .env yet"),
+    workers: Optional[int] = typer.Option(None, "--workers", "-w", help="Workers of a new service"),
+    worker: Optional[bool] = typer.Option(None, "--with-worker/--no-worker", help="Separate service for background tasks"),
+    run_user: Optional[str] = typer.Option(None, "--run-user", help="Linux user of a new service (default: the SSH user, or www-data for root)"),
+    nginx: Optional[str] = typer.Option(None, "--nginx", help="auto (create, or keep the existing site) | update | edit | no"),
+    https: Optional[bool] = typer.Option(None, "--https/--no-https", help="Let's Encrypt certificate with Certbot"),
+    email: Optional[str] = typer.Option(None, "--email", help="E-mail for Let's Encrypt"),
+    install_packages: Optional[bool] = typer.Option(None, "--install-packages/--no-install-packages", help="Install python3-venv, nginx or certbot with apt when missing"),
+    version: str = typer.Option("", "--version", help="Name of the release (default: VERSION_PROJECT)"),
+    with_env: Optional[bool] = typer.Option(None, "--with-env/--no-env-secrets", help="Send the passwords and API keys of .env to a server that has no .env"),
+    build: bool = typer.Option(True, "--build/--no-build", help="Compile React and the CSS first, when the project uses them"),
+    migrate: bool = typer.Option(True, "--migrate/--no-migrate", help="Run `lila migrate` on the server"),
+    update_service: bool = typer.Option(False, "--update-service", help="Write the systemd service again"),
+    keep: int = typer.Option(5, "--keep", help="Releases kept on the server"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be uploaded, without connecting"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask anything (CI): needs an SSH key"),
+):
+    """
+    Uploads the project to a Linux server and starts it: requirements, database copy, migrations,
+    systemd, Nginx and HTTPS. If the new release does not answer, the earlier one comes back.
+    """
+    from lila.cli.deploy_ssh import run_ssh_deploy
+
+    _run_or_exit(run_ssh_deploy, {
+        "login": server, "host": host, "user": user, "ssh_port": ssh_port, "key": key, "path": path, "domain": domain,
+        "www": www, "service": service, "port": port, "workers": workers, "worker": worker, "run_user": run_user,
+        "nginx": nginx, "https": https, "email": email, "install_packages": install_packages,
+    }, version=version, with_env=with_env, build=build, migrate=migrate, update_service=update_service, keep=keep, yes=yes, dry_run=dry_run)
+
+
+@app.command("rollback")
+def rollback(
+    to: str = typer.Option("", "--to", help="Release to return to (default: the one before)"),
+    show_list: bool = typer.Option(False, "--list", "-l", help="Only list the releases on the server"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask"),
+):
+    """Returns the server of `lila deploy ssh` to an earlier release (the database is not changed)."""
+    from lila.cli.deploy_ssh import run_ssh_rollback
+
+    _run_or_exit(run_ssh_rollback, to, show_list, yes)
 
 
 if __name__ == "__main__":

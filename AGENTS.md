@@ -629,7 +629,18 @@ return render(
   `public/robots.txt`; served at the site root.
 - `lila worker` — SQLite task queue by default, Redis JSON tasks with
   `CACHE_DRIVER=redis` (`LILA_TASK_MODULES` allowlist, retries, dead tasks).
-- `lila deploy` — generates systemd app/worker units, Nginx static+proxy config
+- `lila deploy ssh [user@host]` (`lila/cli/deploy_ssh.py` + `deploy_remote.sh`) — what
+  plain `lila deploy` offers first in a terminal. Packs the project (never `.env`, databases,
+  `app/data|logs|cache`, `public/uploads`, `backups`, virtualenvs; `.deployignore` adds
+  patterns, `!pattern` sends one that is left out), uploads it with the system `ssh` and runs
+  the script on the server: requirements in `.venv`, SQLite backup, `lila migrate`, systemd
+  (created, or restarted if it exists), health check with automatic return to the earlier
+  release, Nginx (`--nginx auto|update|edit|no`: `auto` keeps an existing site) and Certbot.
+  Files live directly in `/var/www/<service>`; releases in `.lila/releases/`. Answers are
+  remembered in `.lila/deploy.json` (no passwords). `--dry-run`, `--yes` (CI, needs a key),
+  `--with-env`, `--no-migrate`, `--update-service`. `lila deploy rollback [--list|--to X]`
+  does not touch the database. Real-server test: `tests/e2e/deploy_ssh.sh` (CI).
+- `lila deploy --domain X` — generates systemd app/worker units, Nginx static+proxy config
   and Windows Server starter scripts in `deploy/` (`SERVICE_NAME` from `.env`).
 - `sudo "$(which lila)" deploy setup` — interactive Linux install: asks (S/N)
   to set `DEBUG=False`, `HOST=127.0.0.1`, `APP_URL` (never rotates `SECRET_KEY`,

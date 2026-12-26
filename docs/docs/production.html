@@ -165,9 +165,55 @@
       class="flex-1 min-w-0 bg-white dark:bg-[#141124] border border-slate-200/50 dark:border-[#261f3d] rounded-2xl p-6 lg:p-10 shadow-sm shadow-slate-100/20 dark:shadow-none transition-colors duration-300">
       <h2>Deployment to Production</h2>
 
-      <h3>Guided setup: <code>sudo lila deploy setup</code> (Linux)</h3>
+      <h3>From your computer: <code>lila deploy ssh</code></h3>
       <p>
-        The quickest way to put a project online on an Ubuntu/Debian VPS. Run it from the project root
+        The usual way: run it in the folder of the project, on Windows, macOS or Linux. The first time it asks for
+        the server, the domain and the folder; later it only asks for confirmation. It uses the <code>ssh</code> of
+        your system, with your key or your password.
+      </p>
+      <div class="bg-gray-900 rounded-lg shadow-2xl font-mono text-sm overflow-hidden mb-4 mt-8">
+        <div class="flex items-center justify-between p-3 bg-gray-800 border-b border-gray-700">
+          <span class="editor-title text-gray-300 dark:text-gray-400">Terminal</span>
+          <div class="flex space-x-2">
+            <div class="w-3 h-3 bg-red-500 rounded-full"></div>
+            <div class="w-3 h-3 bg-yellow-500 rounded-full"></div>
+            <div class="w-3 h-3 bg-green-500 rounded-full"></div>
+          </div>
+        </div>
+        <div class="editor-content">
+          <pre><code class="language-bash">lila deploy ssh                         # asks what it needs
+lila deploy ssh root@203.0.113.5 --domain example.com
+lila deploy ssh --dry-run               # which files would be uploaded
+lila deploy rollback                    # back to the earlier release
+lila deploy rollback --list             # releases on the server</code></pre>
+        </div>
+      </div>
+      <p>What it does on the server (Ubuntu/Debian, root or a user with sudo):</p>
+      <ol>
+        <li>Uploads the code to <code>/var/www/&lt;service&gt;</code> and keeps the last 5 releases (<code>--keep</code>).</li>
+        <li>Installs <code>requirements.txt</code> in <code>.venv</code>. If that fails, the site is not touched.</li>
+        <li>Creates <code>.env</code> if there is none, with <code>DEBUG=False</code> and its own <code>SECRET_KEY</code>. Passwords and API keys are left empty for you to fill in, or sent with <code>--with-env</code>. An existing <code>.env</code> is never changed.</li>
+        <li>Copies the SQLite database to <code>backups/</code> and runs <code>lila migrate</code>.</li>
+        <li>Creates the systemd service, or restarts it if it exists, and checks that the app answers. If it does not, the earlier release comes back by itself.</li>
+        <li>Creates the Nginx site. If the domain already has one it is kept; <code>--nginx update</code> writes it again (with a copy), <code>edit</code> opens it and <code>no</code> skips it.</li>
+        <li>Requests the Let's Encrypt certificate if the site has none (<code>--no-https</code> skips it).</li>
+      </ol>
+      <p>
+        Never uploaded: <code>.env</code>, SQLite files, <code>app/data</code>, <code>app/logs</code>,
+        <code>app/cache</code>, <code>public/uploads</code>, <code>backups</code>, virtual environments and
+        <code>node_modules</code>. Add more patterns in <code>.deployignore</code>, one per line;
+        <code>!data/cities.db</code> sends a file that would be left out. React and the compiled CSS are built
+        before uploading when the project uses them.
+      </p>
+      <p>
+        A rollback returns the code and the requirements, not the database: migrations only add things, so the
+        earlier code keeps working. To restore data use the copies in <code>backups/</code>. With a password
+        instead of a key, <code>ssh</code> asks for it twice. In CI use <code>--yes</code> with <code>--key</code> and a known host.
+      </p>
+
+      <h3>On the server itself: <code>sudo lila deploy setup</code> (Linux)</h3>
+      <p>
+        For a project that is already on the server, for example with <code>git clone</code>. Run it from the project root
         (where <code>.env</code> lives) after creating the virtual environment. It asks one question at a time,
         like <code>lila init</code>: press Enter to accept the value read from <code>.env</code>, answer
         <code>S</code>/<code>N</code> (or <code>Y</code>/<code>N</code>) or type a new value. Messages follow
@@ -431,7 +477,7 @@ DEBUG=False
 
       <h4>6. Configure Nginx (Optional)</h4>
       <p>
-        The fastest path is <code>lila deploy --domain your-domain.com --port 3002</code>.
+        <code>lila deploy ssh</code> does all of this. To only write the files use <code>lila deploy --domain your-domain.com --port 3002</code>.
         It writes a ready-to-copy systemd unit plus an Nginx config that proxies the
         app and serves Lila's real static paths (<code>/public/</code>, <code>/js/</code>,
         <code>/img/</code>, <code>/swagger/</code>, <code>/uploads/</code>) directly,

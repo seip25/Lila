@@ -484,7 +484,9 @@ OTEL_ENABLED=true          # OpenTelemetry spans: GET /items/{id}, SQL, tasks
 | `lila secret-key` | Rotate `SECRET_KEY`. |
 | `lila seo` | Interactive `public/sitemap.xml` + `robots.txt` generator (served at `/sitemap.xml`). |
 | `lila worker` | SQLite/Redis task worker (`--driver sqlite\|redis`). |
-| `lila deploy` | Generate systemd + Nginx + Windows Server files in `deploy/`. |
+| `lila deploy ssh` | Upload the project to a Linux server and start it: requirements, migrations, systemd, Nginx and HTTPS. |
+| `lila deploy rollback` | Return the server to an earlier release. |
+| `lila deploy --domain X` | Only write the systemd, Nginx and Windows Server files in `deploy/`. |
 | `lila css build` | Compiled, minified Tailwind CSS for production (no Node.js). |
 | `lila bench URL` | Requests/s, latency percentiles and server RSS. |
 | `lila tasks` / `lila schedule` | SQLite task queue and `@every`/`@cron` jobs. |

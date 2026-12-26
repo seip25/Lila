@@ -7,6 +7,8 @@ All notable changes to Lila Framework. The format follows
 
 ### Added
 
+- **`lila deploy ssh`**: uploads the project to a Linux server and starts it. It asks for the server, domain and folder the first time and remembers them (`.lila/deploy.json`, no passwords). On the server it installs the requirements, copies the SQLite database, migrates, creates or restarts the systemd service, and takes care of Nginx (an existing site is kept, or updated with `--nginx update`) and the HTTPS certificate. If the new release does not answer, the earlier one comes back by itself. `.env`, databases and uploads never leave the server or get overwritten. Plain `lila deploy` offers it first.
+- **`lila deploy rollback`**: returns to the earlier release, or to another with `--to` (`--list` shows them).
 - **`<x-app-shell>`** (side menu that becomes a drawer on phones), **`<x-auth-card>`**, **`<x-page-header>`** and **`<x-icon name="home">`** / `{{ icon("home") }}`: 40 SVG icons that work offline and under the CSP. In React: `AppShell`, `PageHeader`, `Icon`, `TwoFactorSetup` and `RecoveryCodes`.
 - **`resources/html/components/user-shell.jinja`** (written by `lila auth`): the menu of the private pages. A link added there shows up on all of them.
 - Colors that follow the theme without `dark:` classes: `text-ink`, `text-dim`, `border-line`, `bg-soft` and `bg-surface`.

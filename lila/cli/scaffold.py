@@ -366,6 +366,9 @@ lila desktop dev
 
 # Compile desktop executable
 lila desktop build
+
+# Upload to a Linux server
+lila deploy ssh
 ```
 
 ## Documentation

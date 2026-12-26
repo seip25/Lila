@@ -483,9 +483,14 @@ lila optimize
 
             <!-- Deploy -->
             <div class="space-y-4 mt-8">
-                <h2>Production Deploy Generator</h2>
+                <h2>Deploy</h2>
                 <p>
-                    Generate a systemd service (plus optional Redis worker unit), an Nginx
+                    <code>lila deploy ssh</code> uploads the project to a Linux server and starts it: requirements,
+                    database copy, migrations, systemd, Nginx and HTTPS. If the new release does not answer, the
+                    earlier one comes back. See <a href="production.html">Production</a>.
+                </p>
+                <p>
+                    With <code>--domain</code>, <code>lila deploy</code> only writes the files: a systemd service (plus optional Redis worker unit), an Nginx
                     reverse proxy for Lila's real <code>/public</code>, <code>/js</code>,
                     <code>/img</code>, <code>/swagger</code> and <code>/uploads</code> paths,
                     a Bash starter and a Windows Server PowerShell starter. The generated
@@ -507,6 +512,11 @@ lila optimize
                 </div>
                 <div class="overflow-x-auto p-4 md:p-6 text-sm text-gray-200">
                     <pre><code class="language-bash">
+# Upload this project to a server (asks what it needs and remembers it)
+lila deploy ssh
+lila deploy ssh root@203.0.113.5 --domain example.com
+lila deploy rollback          # back to the earlier release (--list, --to NAME)
+
 # Generate deploy/start_lila.sh, deploy/&lt;domain&gt;.nginx.conf and systemd unit
 # (service name: --service-name, else SERVICE_NAME in .env, else folder name)
 lila deploy --domain example.com --port 8000
