@@ -38,7 +38,15 @@ lila init --template auth --yes >/dev/null
 echo one > public/mark.txt
 deploy() { lila deploy ssh "$@" --ssh-port 2222 --key "$WORK/id" --no-https --yes; }
 web() { curl -s -H "Host: $1" "http://127.0.0.1$2"; }
-code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $1" "http://127.0.0.1$2"; }
+code() {  # Nginx reloads in the background: the site may take a moment
+  local i status
+  for i in $(seq 10); do
+    status="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $1" "http://127.0.0.1$2")"
+    [ "$status" = "200" ] && break
+    sleep 1
+  done
+  echo "$status"
+}
 APP=/var/www/shop
 
 echo "── First deploy, as root"
