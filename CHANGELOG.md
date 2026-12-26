@@ -3,6 +3,13 @@
 All notable changes to Lila Framework. The format follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.3.1] — 2026-12-26
+
+### Fixed
+
+- **React sign-in (`lila auth --react`)**: the email could not be typed. A field of the React kit with its own `onChange` replaced the one of the form, so the text was lost. `Input`, `Textarea`, `Select` and `Checkbox` now run both. Projects have their own copy of the kit: run `lila react ui --force` and `lila react build`.
+- **`lila desktop build`** no longer passes the `site-packages` folder to PyInstaller, which version 7 will reject.
+
 ## [2.3.0] — 2026-12-25
 
 ### Added

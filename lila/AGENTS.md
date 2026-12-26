@@ -1,4 +1,4 @@
-# Lila Framework v2.3.0 — Agent & Developer Reference
+# Lila Framework v2.3.1 — Agent & Developer Reference
 
 Lila is a lightweight full-stack Python web framework built on **Starlette**,
 **Pydantic v2**, **SQLAlchemy 2.0 Async** and **Jinja2**. It targets 1–2 worker
@@ -728,6 +728,9 @@ return render(
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+`python tests/e2e/browser_forms.py URL` types in the forms of a project (`lila auth`, and
+`lila crud --model Product`) with Chrome or Edge: HTTP tests do not see a field that loses its text.
 
 Tests cover tasks/scheduler/SSE, permissions, API keys, refresh tokens,
 health/metrics access, static compression/ETag, migrations plan, UI helpers,

@@ -95,6 +95,13 @@ interface FieldChrome {
   wrapperClassName?: string;
 }
 
+/** The own `onChange` of a field runs after the one of the form, it does not replace it. */
+function withForm<P extends { onChange?: (event: any) => void }>(bound: Record<string, any> | null, props: P): P {
+  if (!bound?.onChange || !props.onChange) return { ...bound, ...props } as P;
+  const own = props.onChange;
+  return { ...bound, ...props, onChange: (event: any) => { bound.onChange(event); own(event); } } as P;
+}
+
 function useBinding(name: string | undefined, explicitError?: string) {
   const form = useContext(FormContext);
   const bound = form && name && name in form.data ? form.field(name) : null;
@@ -126,8 +133,8 @@ export function Input({ label, hint, error, aside, wrapperClassName, className, 
   return (
     <Chrome id={fieldId} label={label} hint={hint} error={message} aside={aside} wrapperClassName={wrapperClassName}>
       <div className="relative">
-        <input name={name} {...(bound || {})} id={fieldId} className={cn("form-control", password && "pr-11", className)}
-          aria-invalid={message ? true : undefined} aria-describedby={message ? `${fieldId}-error` : undefined} {...props}
+        <input name={name} className={cn("form-control", password && "pr-11", className)}
+          aria-describedby={message ? `${fieldId}-error` : undefined} {...withForm(bound, props)} id={fieldId} aria-invalid={message ? true : undefined}
           type={password && shown ? "text" : props.type} />
         {password && (
           <button type="button" onClick={() => setShown((v) => !v)} aria-label={t("show_password", "Show password")} aria-pressed={shown}
@@ -146,7 +153,7 @@ export function Textarea({ label, hint, error, aside, wrapperClassName, classNam
   const fieldId = id || (bound?.id as string) || auto;
   return (
     <Chrome id={fieldId} label={label} hint={hint} error={message} aside={aside} wrapperClassName={wrapperClassName}>
-      <textarea name={name} {...((bound as any) || {})} id={fieldId} className={cn("form-control", className)} aria-invalid={message ? true : undefined} {...props} />
+      <textarea name={name} className={cn("form-control", className)} {...withForm(bound, props)} id={fieldId} aria-invalid={message ? true : undefined} />
     </Chrome>
   );
 }
@@ -162,7 +169,7 @@ export function Select({ label, hint, error, aside, wrapperClassName, className,
   const fieldId = id || (bound?.id as string) || auto;
   return (
     <Chrome id={fieldId} label={label} hint={hint} error={message} aside={aside} wrapperClassName={wrapperClassName}>
-      <select name={name} {...((bound as any) || {})} id={fieldId} className={cn("form-control", className)} aria-invalid={message ? true : undefined} {...props}>
+      <select name={name} className={cn("form-control", className)} {...withForm(bound, props)} id={fieldId} aria-invalid={message ? true : undefined}>
         {placeholder && <option value="">{placeholder}</option>}
         {(options || []).map((option) => {
           const item = typeof option === "string" ? { value: option, label: option } : option;
@@ -181,7 +188,7 @@ export function Checkbox({ label, hint, error, wrapperClassName, name, id, ...pr
   return (
     <div className={cn("field", wrapperClassName)}>
       <label htmlFor={fieldId} className="inline-flex cursor-pointer items-center gap-2 text-sm">
-        <input type="checkbox" name={name} {...(bound || {})} id={fieldId} className="h-4 w-4 accent-primary" {...props} />
+        <input type="checkbox" name={name} className="h-4 w-4 accent-primary" {...withForm(bound, props)} id={fieldId} />
         {label}
       </label>
       {message ? <p className="field-error">{message}</p> : hint ? <p className="field-hint">{hint}</p> : null}

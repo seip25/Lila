@@ -962,8 +962,11 @@ finally:
         "--collect-submodules", "app",
         "--collect-submodules", "uvicorn",
         "--paths", os.path.abspath("."),
-        "--paths", lila_root,
     ]
+    if os.path.basename(lila_root).lower() not in ("site-packages", "dist-packages"):
+        # Lila installed with `pip install -e`. PyInstaller finds the installed ones by itself
+        # and version 7 will not accept that folder here.
+        pyinstaller_cmd.extend(["--paths", lila_root])
     for mod_excl in ("tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6", "pytest", "ruff", "mypy", "pip", "setuptools"):
         pyinstaller_cmd.extend(["--exclude-module", mod_excl])
     if clean:

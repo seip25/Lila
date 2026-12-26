@@ -92,8 +92,11 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
           yes "" | lila init
+          lila model create --name Product --fields "name:string,price:float,stock:int" --yes
           if [ "${{ matrix.variant }}" = "js" ]; then lila react init --js --install; else lila react init --install; fi
           lila auth --react
+          lila crud --model Product --react --yes
+          lila migrate
       - name: Typecheck
         if: matrix.variant == 'ts'
         working-directory: ${{ runner.temp }}/app
@@ -117,3 +120,6 @@ jobs:
           curl -s -D - -o /dev/null -H "Accept: text/html" http://127.0.0.1:8077/react | grep -qi "content-security-policy: .*nonce-"
           curl -s http://127.0.0.1:8077/api/auth/me | grep -q '"user":null'
           cat server.log | grep -i "error" && exit 1 || true
+      - name: Type in the forms with a browser
+        working-directory: ${{ runner.temp }}/app
+        run: python "$GITHUB_WORKSPACE/tests/e2e/browser_forms.py" http://127.0.0.1:8077
