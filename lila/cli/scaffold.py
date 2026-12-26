@@ -2,6 +2,7 @@ import sys
 import os
 import shutil
 import socket
+from typing import Optional
 from pathlib import Path
 from importlib import resources
 
@@ -104,7 +105,7 @@ def _prompt(label_en: str, label_es: str, default: str) -> str:
 
 # `lila init --template X`: the scaffold plus these existing generators.
 TEMPLATES = {
-    "web": "Jinja pages + lila-client SPA (default)",
+    "web": "Jinja pages + lila-client SPA",
     "react": "web + React/Vite (TypeScript) with the UI kit",
     "auth": "web + Jinja auth (login, register, dashboard, profile)",
     "react-auth": "react + React auth pages",
@@ -113,8 +114,8 @@ TEMPLATES = {
 }
 
 
-def apply_template(template: str, install: bool = False) -> None:
-    """Runs the generators a template needs inside the new project."""
+def apply_template(template: str, install: bool = False, views: Optional[str] = None) -> None:
+    """Runs the generators a template needs inside the new project (``views``: see `lila auth --views`)."""
     template = (template or "web").lower()
     if template not in TEMPLATES:
         raise ValueError(f"Unknown template '{template}'. Use one of: {', '.join(TEMPLATES)}")
@@ -127,11 +128,11 @@ def apply_template(template: str, install: bool = False) -> None:
     if template == "auth":
         from lila.cli.auth import generate as auth_generate
 
-        auth_generate(template=True, routes=True, react=False)
+        auth_generate(template=True, routes=True, react=False, views=views, yes=views is None)
     if template in ("react-auth", "full"):
         from lila.cli.auth import generate as auth_generate
 
-        auth_generate(template=None, routes=True, react=True)
+        auth_generate(template=None, routes=True, react=True, views=views, yes=views is None)
     if template == "full":
         import secrets as _secrets
         from lila.cli.create_panel_admin import create as admin_create
@@ -292,11 +293,29 @@ DISCORD_CLIENT_SECRET=""
 """
     env_path.write_text(env_content.lstrip(), encoding="utf-8")
 
-def main(template: str = "web", yes: bool = False, install: bool = False):
+def _ask_template() -> str:
+    from lila.cli._prompts import ask_choice
+
+    return ask_choice("Plantilla / Template", [(key, f"{key}: {text}") for key, text in TEMPLATES.items()], default="web")
+
+
+def _ask_views() -> str:
+    from lila.cli._prompts import ask_many
+    from lila.cli.auth import VIEWS
+
+    return ",".join(ask_many("Vistas de usuario / User views", VIEWS))
+
+
+def main(template: Optional[str] = None, yes: bool = False, install: bool = False):
     global _ASSUME_DEFAULTS
     _ASSUME_DEFAULTS = bool(yes)
     destination_base_path = Path(os.getcwd())
     project_dir_name = os.path.basename(destination_base_path)
+    from lila.cli._prompts import is_interactive
+
+    interactive = is_interactive(yes)
+    if template is None and interactive:
+        template = _ask_template()
     template = (template or "web").lower()
     if template not in TEMPLATES:
         print(f"❌ Unknown template '{template}'. Available: " + ", ".join(f"{k} ({v})" for k, v in TEMPLATES.items()))
@@ -312,6 +331,7 @@ def main(template: str = "web", yes: bool = False, install: bool = False):
 
     try:
         project_info = _collect_project_info(project_dir_name)
+        views = _ask_views() if interactive and template in ("auth", "react-auth", "full") else None
 
         print("\n🛠️  Scaffolding project with Lila Framework...")
 
@@ -327,7 +347,7 @@ def main(template: str = "web", yes: bool = False, install: bool = False):
 
         req_path = destination_base_path / "requirements.txt"
         if not req_path.exists():
-            req_path.write_text("lila-framework>=2.2.0\n", encoding="utf-8")
+            req_path.write_text(f"lila-framework>={__import__('lila').__version__}\n", encoding="utf-8")
             print("  📄 requirements.txt generated.")
 
         readme_content = f"""# {project_info["TITLE_PROJECT"]}
@@ -360,7 +380,7 @@ https://seip25.github.io/Lila
 
         if template != "web":
             print(f"\n🧩 Template '{template}': {TEMPLATES[template]}")
-            apply_template(template, install=install)
+            apply_template(template, install=install, views=views)
 
         print("\n🎉 ¡Proyecto Lila inicializado con éxito! / Lila project scaffolded successfully!")
         if template in ("react", "react-auth", "full", "desktop"):

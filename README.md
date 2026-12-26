@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/seip25/Lila/main/lila/public/img/lila-256.webp" width="120" height="120" alt="Lila Framework">
 </p>
 
-<h1 align="center">Lila Framework v2.2.9</h1>
+<h1 align="center">Lila Framework v2.3.0</h1>
 
 <p align="center">
   <b>Lightweight full-stack Python web & desktop framework</b><br>
@@ -308,6 +308,8 @@ with `OPENAI_MODEL`, `DEEPSEEK_MODEL` or `GEMINI_MODEL`.
 
 ```bash
 lila auth                 # interactive wizard: Jinja/React login, register, OAuth + Google Auth 2FA
+lila auth --views login,dashboard,profile   # only these views (internal apps without sign-up)
+lila auth user --email ana@example.com      # create a user, or --reset / --disable-2fa
 lila admin                # interactive wizard: create/update admin (2FA enabled by default: ADMIN_2FA=true)
 lila migrate
 lila crud                 # interactive model picker: REST API + Jinja/React DataTable CRUD

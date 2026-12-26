@@ -1,8 +1,9 @@
 import sys
 import os
+import re
 import shutil
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Any, List, Optional, Sequence
 import typer
 
 if os.getcwd() not in sys.path:
@@ -33,48 +34,96 @@ def read_file(rel_path: str) -> str:
     with open(path, "r", encoding="utf-8") as f:
         return f.read()
 
-def _create_templates():
-    templates_dir = Path("resources/html/auth")
-    templates_dir.mkdir(parents=True, exist_ok=True)
+# `lila auth --views`: what can be left out. Login (with its 2FA step) and logout are always generated.
+VIEWS = [
+    ("login", "Sign in, 2FA code and sign out (always included)"),
+    ("register", "Anyone can create an account"),
+    ("password", "Forgot password: reset link by email (needs SMTP)"),
+    ("dashboard", "Private home page"),
+    ("profile", "Name, password and Google Authenticator (2FA)"),
+]
+ALL_VIEWS = [key for key, _ in VIEWS]
 
-    templates = {
-        "login.jinja":           read_file("cli/auth/templates/login.jinja"),
-        "two-factor.jinja":      read_file("cli/auth/templates/two-factor.jinja"),
-        "register.jinja":        read_file("cli/auth/templates/register.jinja"),
-        "forgot-password.jinja": read_file("cli/auth/templates/forgot-password.jinja"),
-        "change-password.jinja": read_file("cli/auth/templates/change-password.jinja"),
-        "invalid-token.jinja":   read_file("cli/auth/templates/invalid-token.jinja"),
-    }
-
-    for filename, content in templates.items():
-        file_path = templates_dir / filename
-        _write_with_backup(file_path, content)
-        typer.echo(f"  📄 Template created: {file_path}")
-
-    template_dashboard_dir = Path("resources/html/authenticated")
-    template_dashboard_dir.mkdir(parents=True, exist_ok=True)
-    templates_dashboard = {
-        "dashboard.jinja": read_file("cli/auth/templates/dashboard.jinja"),
-        "profile.jinja":   read_file("cli/auth/templates/profile.jinja"),
-    }
-    for filename, content in templates_dashboard.items():
-        file_path = template_dashboard_dir / filename
-        _write_with_backup(file_path, content)
-        typer.echo(f"  📄 Template created: {file_path}")
+# File of cli/auth/ -> the view it belongs to (files that are not here are always generated).
+_VIEW_OF = {
+    "register": "register", "Register": "register",
+    "forgot-password": "password", "forgot_password": "password", "ForgotPassword": "password",
+    "change-password": "password", "change_password": "password", "ChangePassword": "password",
+    "invalid-token": "password", "InvalidToken": "password",
+    "dashboard": "dashboard", "Dashboard": "dashboard",
+    "profile": "profile", "Profile": "profile",
+}
+_MARK_OPEN = re.compile(r"^\s*(?:#|//|\{#|\{/\*)\s*view:(!?)([a-z|]+)\s*(?:#\}|\*/\})?\s*$")
+_MARK_CLOSE = re.compile(r"^\s*(?:#|//|\{#|\{/\*)\s*/view\s*(?:#\}|\*/\})?\s*$")
 
 
-def _create_routes():
+def parse_views(raw: Any) -> List[str]:
+    """``"login,dashboard"``, ``"all"`` or None (all) to a list; login is always in it."""
+    from lila.cli._prompts import parse_many
+
+    if not isinstance(raw, str):  # called from Python without the argument
+        return list(ALL_VIEWS)
+    chosen = parse_many(raw, ALL_VIEWS)
+    return [v for v in ALL_VIEWS if v == "login" or v in chosen]
+
+
+def home_of(views: Sequence[str]) -> str:
+    """Where a person lands after signing in."""
+    return "/dashboard" if "dashboard" in views else "/profile" if "profile" in views else "/"
+
+
+def is_included(filename: str, views: Sequence[str]) -> bool:
+    return _VIEW_OF.get(Path(filename).stem, "login") in views
+
+
+def adapt_to_views(content: str, views: Sequence[str]) -> str:
+    """
+    Removes from a generated file what belongs to views that were not chosen. Blocks are marked in
+    cli/auth/ with a comment line ``view:name`` (``view:!name`` = without it, ``a|b`` = any) and ``/view``.
+    """
+    out, keep = [], True
+    for line in content.splitlines(keepends=True):
+        mark = _MARK_OPEN.match(line)
+        if mark:
+            keep = any(v in views for v in mark[2].split("|")) != bool(mark[1])
+        elif _MARK_CLOSE.match(line):
+            keep = True
+        elif keep:
+            out.append(line)
+    content = "".join(out)
+    home = home_of(views)
+    if home != "/dashboard":
+        content = content.replace('"/dashboard"', f'"{home}"').replace("@session_active\n", f'@session_active("{home}")\n')
+    if "register" not in views:
+        content = content.replace('"register_enabled": True', '"register_enabled": False')
+    return content
+
+
+def _create_templates(views: Sequence[str] = tuple(ALL_VIEWS)):
+    for folder, names in (
+        ("auth", ("login", "two-factor", "register", "forgot-password", "change-password", "invalid-token")),
+        ("authenticated", ("dashboard", "profile")),
+    ):
+        for name in names:
+            if not is_included(name, views):
+                continue
+            file_path = Path("resources/html") / folder / f"{name}.jinja"
+            _write_with_backup(file_path, adapt_to_views(read_file(f"cli/auth/templates/{name}.jinja"), views))
+            typer.echo(f"  📄 Template created: {file_path}")
+
+
+def _create_routes(views: Sequence[str] = tuple(ALL_VIEWS)):
     main_file = os.path.join(user_project_root, "main.py")
 
     if not os.path.exists(main_file):
         typer.secho("❌ main.py not found.", fg=typer.colors.RED)
         raise typer.Exit(code=1)
 
-    import_stmt = (
-        "from app.routes.web.auth import routes as auth_routes\n"
-        "from app.routes.web.authenticated import routes as authenticated_routes"
-    )
-    include_stmt = "app.include_router(auth_routes)\napp.include_router(authenticated_routes)"
+    import_stmt = "from app.routes.web.auth import routes as auth_routes"
+    include_stmt = "app.include_router(auth_routes)"
+    if {"dashboard", "profile"} & set(views):
+        import_stmt += "\nfrom app.routes.web.authenticated import routes as authenticated_routes"
+        include_stmt += "\napp.include_router(authenticated_routes)"
 
     if patch_main(main_file, import_stmt, include_stmt):
         typer.echo("  ✨ Auth routes linked in main.py.")
@@ -167,7 +216,7 @@ def reactify_route(filename: str, content: str) -> str:
     return content
 
 
-def _create_react_pages():
+def _create_react_pages(views: Sequence[str] = tuple(ALL_VIEWS)):
     """Copies the React auth pages; sets up React (TypeScript) when missing."""
     from lila.cli.react import copy_ui, init as react_init, is_react_project
 
@@ -179,8 +228,12 @@ def _create_react_pages():
     base = Path(package_root) / "cli" / "auth" / "react"
     for src in sorted(base.rglob("*.tsx")):
         rel = src.relative_to(base)
+        if not is_included(src.name, views):
+            continue
+        if src.name == "AppShell.tsx" and not {"dashboard", "profile"} & set(views):
+            continue
         target = Path("resources/react") / rel
-        _write_with_backup(target, src.read_text(encoding="utf-8"))
+        _write_with_backup(target, adapt_to_views(src.read_text(encoding="utf-8"), views))
         typer.echo(f"  ⚛️  {target}")
     main_jsx = Path("resources/react/main.jsx")
     if main_jsx.exists() and "tsx" not in main_jsx.read_text(encoding="utf-8"):
@@ -190,7 +243,7 @@ def _create_react_pages():
         )
 
 
-def _create_auth_files(react: bool = False):
+def _create_auth_files(views: Sequence[str] = tuple(ALL_VIEWS), react: bool = False):
     auth_dir = Path(os.path.join(user_project_root, "app/routes/web/auth"))
     auth_dir.mkdir(parents=True, exist_ok=True)
 
@@ -204,6 +257,9 @@ def _create_auth_files(react: bool = False):
         "me.py":              read_file("cli/auth/routes/me.py"),
     }
     for filename, content in files.items():
+        if not is_included(filename, views):
+            continue
+        content = adapt_to_views(content, views)
         if react:
             content = reactify_route(filename, content)
         _write_with_backup(auth_dir / filename, content)
@@ -211,7 +267,9 @@ def _create_auth_files(react: bool = False):
     typer.echo("  📁 Route files created in app/routes/web/auth/")
 
 
-def _create_authenticated_files(react: bool = False):
+def _create_authenticated_files(views: Sequence[str] = tuple(ALL_VIEWS), react: bool = False):
+    if not {"dashboard", "profile"} & set(views):
+        return
     auth_dir = Path(os.path.join(user_project_root, "app/routes/web/authenticated"))
     auth_dir.mkdir(parents=True, exist_ok=True)
 
@@ -221,6 +279,9 @@ def _create_authenticated_files(react: bool = False):
         "profile.py":   read_file("cli/auth/routes/profile.py"),
     }
     for filename, content in files.items():
+        if not is_included(filename, views):
+            continue
+        content = adapt_to_views(content, views)
         if react:
             content = reactify_route(filename, content)
         _write_with_backup(auth_dir / filename, content)
@@ -256,6 +317,10 @@ def _create_auth_model(run_migrations: bool = True):
     typer.echo("  🔐 LoginAttempt & PasswordResetToken models registered.")
 
 _TEMPLATES_HELP = "Generate Jinja2 auth templates (default: yes, no with --react)"
+_VIEWS_HELP = (
+    "Views to generate: all (default) or a list such as login,dashboard,profile. "
+    "Available: " + ", ".join(ALL_VIEWS)
+)
 _REACT_HELP = "React (TypeScript) pages for login, register, forgot/reset password, dashboard and profile"
 
 
@@ -264,18 +329,20 @@ def default_auth(
     ctx: typer.Context,
     template: Optional[bool] = typer.Option(None, "--templates/--no-templates", help=_TEMPLATES_HELP),
     routes: Optional[bool] = typer.Option(None, "--routes/--no-routes", help="Generate auth and dashboard routes"),
+    views: Optional[str] = typer.Option(None, "--views", "-v", help=_VIEWS_HELP),
     react: Optional[bool] = typer.Option(None, "--react/--no-react", help=_REACT_HELP),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags"),
 ):
     """Scaffold authentication system with OAuth 2.0, Google Authenticator 2FA, Argon2, and dashboard."""
     if ctx.invoked_subcommand is None:
-        generate(template=template, routes=routes, react=react, yes=yes)
+        generate(template=template, routes=routes, views=views, react=react, yes=yes)
 
 
 @app.command()
 def generate(
     template: Optional[bool] = typer.Option(None, "--templates/--no-templates", help=_TEMPLATES_HELP),
     routes: Optional[bool] = typer.Option(None, "--routes/--no-routes", help="Generate auth and dashboard routes"),
+    views: Optional[str] = typer.Option(None, "--views", "-v", help=_VIEWS_HELP),
     react: Optional[bool] = typer.Option(None, "--react/--no-react", help=_REACT_HELP),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags"),
 ):
@@ -286,12 +353,21 @@ def generate(
         typer.secho("❌ Error: Must run inside a Lila project root directory.", fg=typer.colors.RED)
         raise typer.Exit(code=1)
 
-    from lila.cli._prompts import ask_choice, ask_confirm, banner, is_interactive
+    from lila.cli._prompts import ask_choice, ask_confirm, ask_many, banner, is_interactive
     from lila.cli.react import is_react_project
 
+    try:
+        chosen = parse_views(views)
+    except ValueError as exc:
+        typer.secho(f"❌ --views: {exc}", fg=typer.colors.RED)
+        raise typer.Exit(code=1)
+
     run_migrations = True
-    if is_interactive(yes) and template is None and routes is None and react is None:
-        banner("Lila Auth 2.0 Wizard", "Includes Login, Register, OAuth, Profile, and Google Authenticator 2FA.")
+    interactive = is_interactive(yes)
+    if interactive and template is None and routes is None and react is None:
+        banner("Lila Auth 2.0 Wizard", "Login, register, OAuth, profile and Google Authenticator 2FA: choose what this project needs.")
+        if views is None:
+            chosen = parse_views(",".join(ask_many("Views to generate", VIEWS)))
         default_ui = "react" if is_react_project() else "jinja"
         ui_choice = ask_choice(
             "Frontend views to generate",
@@ -316,23 +392,106 @@ def generate(
     typer.secho("🔐 Generating Lila Auth 2.0 (with Google Authenticator 2FA)...", fg=typer.colors.CYAN)
 
     if template:
-        _create_templates()
+        _create_templates(chosen)
 
     if react_enabled:
-        _create_react_pages()
+        _create_react_pages(chosen)
 
     if routes_enabled:
-        _create_auth_files(react=react_enabled)
-        _create_authenticated_files(react=react_enabled)
+        _create_auth_files(chosen, react=react_enabled)
+        _create_authenticated_files(chosen, react=react_enabled)
         _overwrite_user_model()
         _create_auth_model(run_migrations=run_migrations)
-        _create_routes()
+        _create_routes(chosen)
 
-    typer.secho("✅ Auth 2.0 generated successfully! OAuth + Google Authenticator 2FA ready.", fg=typer.colors.GREEN)
+    typer.secho(f"✅ Auth 2.0 generated: {', '.join(chosen)}.", fg=typer.colors.GREEN)
+    if "profile" not in chosen:
+        typer.echo("   Google Authenticator (2FA) is turned on from the profile view, which you left out.")
     if react_enabled:
         typer.echo("   React pages: resources/react/pages/Auth/* and Account/* — run `lila react dev`.")
     if routes_enabled and not run_migrations:
         typer.echo("   Next step: run `lila migrate` to create/update auth tables.")
+    if routes_enabled and "register" not in chosen:
+        if interactive and run_migrations and ask_confirm("There is no sign-up page. Create the first user now?", default=True):
+            create_user(email=None, name=None, password=None, reset=False, disable_2fa=False)
+        else:
+            typer.echo("   There is no sign-up page: create users with `lila auth user`.")
+
+
+@app.command("user")
+def create_user(
+    email: Optional[str] = typer.Option(None, "--email", "-e", help="Email used to sign in"),
+    name: Optional[str] = typer.Option(None, "--name", "-n", help="Name shown in the app"),
+    password: Optional[str] = typer.Option(None, "--password", "-p", help="Password, 8+ characters (generated if omitted)"),
+    reset: bool = typer.Option(False, "--reset", help="The user exists: set a new password"),
+    disable_2fa: bool = typer.Option(False, "--disable-2fa", help="The user exists: turn off 2FA (lost phone and codes)"),
+):
+    """Create a user, or give an existing one access again (--reset, --disable-2fa)."""
+    import asyncio
+    import secrets
+
+    from pydantic import TypeAdapter, ValidationError
+    from lila.cli._prompts import ask_password, ask_text, is_interactive
+    from lila.core.config import ConfigLoader
+    from lila.core.routing import EmailStr
+
+    def fail(message: str):
+        typer.secho(f"❌ {message}", fg=typer.colors.RED)
+        raise typer.Exit(code=1)
+
+    ConfigLoader.load()
+    try:
+        from app.connections import connection
+        from app.models.user import User
+    except ImportError:
+        fail("app/models/user.py not found. Run `lila auth` first, inside the project.")
+
+    existing = reset or disable_2fa
+    interactive = is_interactive()
+    if not email and interactive:
+        email = ask_text("Email", required=True)
+    try:
+        email = str(TypeAdapter(EmailStr).validate_python(str(email or "").strip())).lower()
+    except ValidationError:
+        fail("Use a valid --email.")
+    if not name and not existing and interactive:
+        name = ask_text("Name", default=email.split("@")[0])
+    needs_password = reset or not existing
+    while interactive and needs_password and not password:
+        password = ask_password("Password (leave blank to generate one)", allow_empty=True) or None
+        if password is None or len(password) >= 8:
+            break
+        typer.secho("  ⚠️ Use at least 8 characters.", fg=typer.colors.YELLOW)
+        password = None
+    if password and len(password) < 8:
+        fail("The password needs at least 8 characters.")
+    generated = needs_password and not password
+    password = password or secrets.token_urlsafe(12)
+
+    async def save():
+        user = await User.get_by_email_async(email) or await User.get_by_email_async(email, 0)
+        if user and not existing:
+            fail(f"{email} already exists. Use --reset for a new password or --disable-2fa.")
+        if existing and not user:
+            fail(f"{email} does not exist.")
+        if not existing:
+            await User.insert_async(name=(name or email.split("@")[0])[:50], email=email, password=password, active=1)
+            return
+        changes = {"password": password} if reset else {}
+        if disable_2fa:
+            changes.update(totp_enabled=0, totp_secret=None, totp_backup_codes=None)
+        await User.update_async(user.id, **changes)
+
+    async def run():
+        try:
+            await save()
+        finally:
+            await connection.close_async()
+
+    asyncio.run(run())
+    typer.secho(f"✅ {email} {'updated' if existing else 'created'}.", fg=typer.colors.GREEN)
+    if generated:
+        typer.echo(f"   🔑 Password: {password}")
 
 def main():
     app()

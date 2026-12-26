@@ -37,7 +37,7 @@ app = typer.Typer(
 # Attach subcommands
 @app.command("init")
 def init(
-    template: str = typer.Option("web", "--template", "-t", help="web | react | auth | react-auth | full | desktop"),
+    template: Optional[str] = typer.Option(None, "--template", "-t", help="web (default) | react | auth | react-auth | full | desktop"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Use the defaults, no questions (CI, scripts)"),
     install: bool = typer.Option(False, "--install", help="npm install for React templates"),
 ):

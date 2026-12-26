@@ -22,10 +22,12 @@
       <x-card class="p-4 space-y-1">
         <h4 class="text-xs font-black uppercase text-slate-400 px-3 mb-2 tracking-wider">{{ translate['menu'] | default('Menu') }}</h4>
 
+        {# view:dashboard #}
         <a href="/dashboard"
           class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-lila-700 dark:hover:text-lila-300 transition-all">
           <span>🏠</span> {{ translate['home'] | default('Home') }}
         </a>
+        {# /view #}
         <a href="/profile"
           class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-bold bg-lila-700 text-white dark:bg-lila-300 dark:text-[#140a24] shadow-sm transition-all">
           <span>👤</span> {{ user.name }}
@@ -182,7 +184,7 @@
 
           <x-form id="delete-account-form" action="/delete-account" method="post"
             :confirm="translate['once_you_delete_your_account_there_is_no_going_back'] | default('Once you delete your account, there is no going back.')"
-            redirect="/register" no-router>
+            redirect="/login" no-router>
             <x-button type="button" variant="secondary" size="sm" id="show-delete-password"
               data-toggle-hidden="#delete-password-div" aria-expanded="false">
               {{ translate['delete account'] | default('Delete Account') }}

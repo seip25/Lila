@@ -354,6 +354,12 @@ lila migrate --refresh --yes
 # Generate auth system (alias: lila-auth)
 lila auth
 
+# Only some views (default: all)
+lila auth --views login,dashboard,profile
+
+# Create a user or give access back (--reset, --disable-2fa)
+lila auth user --email ana@example.com
+
 # Templates or routes only
 lila auth --no-routes
 lila auth --no-templates

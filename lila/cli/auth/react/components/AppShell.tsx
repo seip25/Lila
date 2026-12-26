@@ -36,8 +36,12 @@ export default function AppShell({ user, children }: { user: SessionUser; childr
       <div className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 gap-8 px-4 py-8 md:grid-cols-4">
         <aside className="card flex h-fit flex-col gap-1 p-4 md:col-span-1">
           <h2 className="field-label mb-2 px-3">{t("menu", "Menu")}</h2>
+          {/* view:dashboard */}
           <Link href="/dashboard" className="nav-link">🏠 {t("home", "Home")}</Link>
+          {/* /view */}
+          {/* view:profile */}
           <Link href="/profile" className="nav-link">👤 {t("profile", "Profile")}</Link>
+          {/* /view */}
           {LANGS.map(([code, label]) => (
             // Full reload: the server switches the locale.
             <a key={code} href={`?lang=${code}`} className="nav-link">{label}</a>

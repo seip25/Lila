@@ -304,6 +304,7 @@ def deploy(
     service_name: Optional[str] = typer.Option(None, "--service-name", "-s", help="Systemd service name (default: folder name)"),
     with_worker: bool = typer.Option(False, "--with-worker", help="Also generate background worker systemd unit"),
     output_dir: str = typer.Option("deploy", "--out-dir", "-o", help="Output directory for generated files"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive prompts and use defaults/flags"),
 ):
     """
     Generates production deployment files for Linux (systemd, Nginx) and Windows Server.
@@ -317,6 +318,17 @@ def deploy(
     )
 
     ConfigLoader.load()
+
+    from lila.cli._prompts import ask_confirm, ask_int, ask_text, banner, is_interactive
+
+    if is_interactive(yes) and not any((domain, port, user, group, workers, service_name, with_worker)):
+        banner("Lila Deploy", "Writes the systemd, Nginx and Windows files. On the server, `sudo lila deploy setup` installs them.")
+        app_url = str(ENV_CONFIG.get("APP_URL", "") or "")
+        domain = ask_text("Domain", default=urlparse(app_url).hostname or "localhost")
+        port = ask_int("Internal port", int(ENV_CONFIG.get("PORT", 3002) or 3002), min_value=1, max_value=65535)
+        service_name = ask_text("Service name", default=str(ENV_CONFIG.get("SERVICE_NAME", "") or "") or _safe_token(os.path.basename(os.getcwd()).lower().replace(" ", "-"), "lila-app"))
+        workers = ask_int("Workers (1 is enough for most SQLite sites)", 2 if str(ENV_CONFIG.get("CACHE_DRIVER", "")).lower() == "redis" else 1, min_value=1, max_value=64)
+        with_worker = ask_confirm("Separate service for background tasks?", default=False)
 
     # Warn if DEBUG is enabled or SECRET_KEY is weak
     warnings = []

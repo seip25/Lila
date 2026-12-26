@@ -36,7 +36,13 @@ class TwoFactorCodeModel(BaseModel):
 router = Router()
 
 # Auto-mount OAuth routes (/auth/{provider} & /auth/{provider}/callback)
+# view:register
 OAuth.mount_routes(router, user_model=User, redirect_to="/dashboard", login_url="/login")
+# /view
+# view:!register
+# There is no sign-up here: Google/GitHub/Discord only let existing users in.
+OAuth.mount_routes(router, user_model=User, redirect_to="/dashboard", login_url="/login", allow_signup=False)
+# /view
 
 
 @router.get("/login")

@@ -1,6 +1,6 @@
 {
   "name": "lila-framework-docs",
-  "version": "2.2.9",
+  "version": "2.3.0",
   "private": true,
   "description": "Local dev server for Lila Framework documentation preview",
   "scripts": {

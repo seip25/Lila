@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import getpass
 import os
+import re
 import sys
 from typing import Optional, Sequence, Tuple
 
@@ -150,6 +151,36 @@ def ask_choice(
         if lowered in key_lookup:
             return key_lookup[lowered]
         _echo(f"  ⚠️ Enter a number between 1 and {len(choices)} (or one of: {', '.join(keys)}).", fg="yellow")
+
+
+def parse_many(raw: str, keys: Sequence[str]) -> list[str]:
+    """``"1,3"``, ``"login dashboard"`` or ``"login/dashboard"`` to keys, in menu order. ``all`` or empty: every key."""
+    parts = [p for p in re.split(r"[\s,/+]+", str(raw or "").strip().lower()) if p]
+    if not parts or "all" in parts or "todas" in parts:
+        return list(keys)
+    chosen = set()
+    for part in parts:
+        if part.isdigit() and 1 <= int(part) <= len(keys):
+            chosen.add(keys[int(part) - 1])
+        elif part in keys:
+            chosen.add(part)
+        else:
+            raise ValueError(f"'{part}' is not an option. Use: all, {', '.join(keys)}.")
+    return [k for k in keys if k in chosen]
+
+
+def ask_many(label: str, choices: Sequence[Tuple[str, str]]) -> list[str]:
+    """Numbered menu where several options can be chosen by number or name. Enter chooses all."""
+    keys = [c[0] for c in choices]
+    width = max(len(k) for k in keys)
+    _echo(f"{label}:", fg="cyan", bold=True)
+    for idx, (key, desc) in enumerate(choices, start=1):
+        _echo(f"  {idx}. {key.ljust(width)}  {desc}")
+    while True:
+        try:
+            return parse_many(ask_text("Numbers or names, separated by commas", default="all"), keys)
+        except ValueError as exc:
+            _echo(f"  ⚠️ {exc}", fg="yellow")
 
 
 def ensure_gitignore_entry(entry: str, root: str = ".") -> bool:

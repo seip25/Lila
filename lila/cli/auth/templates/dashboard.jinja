@@ -26,10 +26,12 @@
                     class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-bold bg-lila-700 text-white dark:bg-lila-300 dark:text-[#140a24] shadow-sm transition-all">
                     <span>🏠</span> {{ translate['home'] | default('Home') }}
                 </a>
+                {# view:profile #}
                 <a href="/profile"
                     class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-lila-700 dark:hover:text-lila-300 transition-all">
                     <span>👤</span> {{ user.name }}
                 </a>
+                {# /view #}
                 <a href="?lang=es"
                     class="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 transition-all">
                     <span>🇪🇸</span> Español (Esp)
@@ -60,6 +62,7 @@
                 <p class="text-sm text-slate-500 dark:text-slate-400">{{ user.email }}</p>
             </x-card>
 
+            {# view:profile #}
             <!-- Account Security / Google Authenticator 2FA Status -->
             <x-card class="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
@@ -90,6 +93,7 @@
                     {% endif %}
                 </a>
             </x-card>
+            {# /view #}
         </main>
     </div>
 </div>

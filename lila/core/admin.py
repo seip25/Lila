@@ -50,6 +50,9 @@ _ADMIN_TABLE_READY = False
 _DUMMY_HASH: Optional[str] = None
 _ADMIN_2FA_PENDING_COOKIE = "admin_2fa_pending"
 _ADMIN_2FA_SETUP_COOKIE = "admin_2fa_reconfig"
+# Key of the TOTP secret that is being enrolled: Session drops keys such as "secret". The person has
+# it on screen at that moment, and the signed HttpOnly cookie lasts 10 minutes.
+_PENDING_KEY = "setup_key"
 
 
 def _get_dummy_hash() -> str:
@@ -540,7 +543,7 @@ def admin_routes(
                     "id": admin_record.id,
                     "username": admin_record.username,
                     "mode": "setup",
-                    "secret": secret,
+                    _PENDING_KEY: secret,
                 },
                 response,
                 cookie_name=_ADMIN_2FA_PENDING_COOKIE,
@@ -564,7 +567,7 @@ def admin_routes(
             return RedirectResponse(f"{prefix}/login", status_code=303)
 
         mode = pending.get("mode", "verify")
-        secret = pending.get("secret", "")
+        secret = pending.get(_PENDING_KEY, "")
         qr_svg = ""
         if mode == "setup" and secret:
             uri = TwoFactor.get_otpauth_url(secret, pending.get("username", "admin"), issuer=_admin_issuer())
@@ -619,7 +622,7 @@ def admin_routes(
             return JSONResponse({"success": False, "message": "Administrator account unavailable."}, status_code=401)
 
         if mode == "setup":
-            secret = str(pending.get("secret") or "")
+            secret = str(pending.get(_PENDING_KEY) or "")
             if not secret or not await TwoFactor.verify_code_async(secret, code, subject=f"admin:{admin_id}"):
                 return JSONResponse(
                     {"success": False, "message": "Invalid 6-digit code. Check Google Authenticator and try again."},
@@ -735,7 +738,7 @@ def admin_routes(
             "qr_svg": qr_svg,
         })
         await Session.set_async(
-            {"id": admin_sess.get("id"), "secret": secret},
+            {"id": admin_sess.get("id"), _PENDING_KEY: secret},
             response,
             cookie_name=_ADMIN_2FA_SETUP_COOKIE,
             max_age=600,
@@ -748,7 +751,7 @@ def admin_routes(
         admin_sess = getattr(request.state, "admin", None) or {}
         admin_id = admin_sess.get("id")
         pending = await Session.get(request, cookie_name=_ADMIN_2FA_SETUP_COOKIE, max_age=600)
-        if not isinstance(pending, dict) or pending.get("id") != admin_id or not pending.get("secret"):
+        if not isinstance(pending, dict) or pending.get("id") != admin_id or not pending.get(_PENDING_KEY):
             return JSONResponse({"success": False, "message": "Setup session expired. Start 2FA setup again."}, status_code=400)
         try:
             body = await request.json()
@@ -756,7 +759,7 @@ def admin_routes(
             return JSONResponse({"success": False, "message": "Invalid JSON body"}, status_code=400)
 
         code = str((body or {}).get("code") or "").strip()
-        secret = str(pending["secret"])
+        secret = str(pending[_PENDING_KEY])
         if not await TwoFactor.verify_code_async(secret, code, subject=f"admin-setup:{admin_id}"):
             return JSONResponse({"success": False, "message": "Invalid 6-digit authenticator code."}, status_code=400)
 

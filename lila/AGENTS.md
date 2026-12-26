@@ -1,4 +1,4 @@
-# Lila Framework v2.2.9 — Agent & Developer Reference
+# Lila Framework v2.3.0 — Agent & Developer Reference
 
 Lila is a lightweight full-stack Python web framework built on **Starlette**,
 **Pydantic v2**, **SQLAlchemy 2.0 Async** and **Jinja2**. It targets 1–2 worker
@@ -610,6 +610,11 @@ return render(
   `lila dev` forces development mode and enables Jinja auto-reload plus an SSE
   watcher for templates/static/locales (works without `watchfiles`).
 - `lila doctor`, `lila routes` — health and route introspection.
+- `lila auth [--views all|login,register,password,dashboard,profile] [--react] [--yes]` —
+  generates only the chosen views (login always); the rest has no route, file or link, and
+  without `register` OAuth only accepts existing users. `lila auth user --email X
+  [--reset] [--disable-2fa]` creates a user or gives access back. In `lila/cli/auth/`
+  optional blocks are marked with comment lines `view:name` / `view:!name` ... `/view`.
 - `lila auth`, `lila admin`, `lila model [--fields ...]`, `lila crud` — interactive
   wizards (model picker, column builder, UI stack & auth choices) + safe `main.py`
   patching (`lila/cli/_patch.py`) with backups for overwritten scaffold files.

@@ -3,25 +3,22 @@
 All notable changes to Lila Framework. The format follows
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [2.3.0] — 2026-12-25
 
 ### Added
 
-- **`CACHE_DRIVER=mmap`**: memory shared by the workers of one machine, with the standard library only. Cache entries, rate limits, 2FA replay windows, server-side sessions and model invalidation are one for all of them. Survives killed or frozen workers, a full `/dev/shm` and a deleted file; falls back to per-process memory with one warning.
-- **`CACHE_DRIVER=auto`, the new default**: `memory` with one worker and in desktop apps (no change), `mmap` with two or more. Projects with `CACHE_DRIVER="memory"` in `.env` keep it: change it to `auto` to share the cache between workers.
-- **`BaseModel.update_if_async(id, expected, values)`**: atomic compare-and-set.
-- **`TwoFactor.use_backup_code_async(row, code)`**: verifies and spends a recovery code in one step.
 - **`Database.read_async(stmt, params)`**: runs a SELECT and returns dicts, with the same fast path as the models.
 - **Workers that share memory (`lila run -w 2`, Linux)**: the app is loaded once and the workers are forked from it. Two workers of a small project went from 184 to 104 MB of real memory (PSS). Turn it off with `--no-preload` or `LILA_PRELOAD=False`; it is skipped by itself when the app starts threads while it is imported.
 - **SSE and WebSocket between workers without Redis**: `Channel.publish` and `WebSocketHub.broadcast` reach the clients of every worker of the machine (Linux, macOS). Messages travel in 2 MB of shared memory and a Unix socket wakes the other workers: no threads and no polling. Before, a client only received what was published in its own worker.
 - **`abort(status, message)`** (`lila.core.errors`): ends a route with an error, as JSON for APIs and as a page for browsers.
 - **Plain SQL: `db.all`, `db.one`, `db.run`** (and the same methods in `transaction()` / `write_transaction()`), with `?` + list or `:name` + dict. `run` returns `.id` and `.count` and invalidates the model cache of the table. Reads take the fast path: 414 to 9,189 per second against `transaction()` + `execute(text(...))`, with 30 at the same time on SQLite.
+- **`lila auth` asks which views the project needs**, or takes them with `--views login,dashboard,profile` (default `all`): `login` (always), `register`, `password` (reset by email), `dashboard`, `profile` (with 2FA). What is left out has no route, file or link, and the sign-in goes to the first private page there is. Without `register`, Google/GitHub/Discord only let existing users in (`OAuth.mount_routes(allow_signup=False)`).
+- **`lila auth user`**: creates a user, sets a new password (`--reset`) or turns off 2FA for someone who lost the phone and the codes (`--disable-2fa`).
+- **`lila init` and `lila deploy` ask** for what they need in a terminal: template and user views, or domain, port, service and workers. With flags or `--yes` they do not ask.
 - **`app.run()`**: `main.py` ends with one line. It reloads with `DEBUG=True` and shares memory between workers in production. Older projects can replace their `main()` function with it.
 - **`Database.from_env()`**: replaces the configuration block of `app/connections.py`.
 
 ### Changed
-
-- **`CACHE_DRIVER=sqlite`**: async reads and writes that arrive together travel in one batch and one transaction. In a benchmark with 2 workers, requests with a rate limit went from about 4,000 to 12,000-13,000 per second and their p99 from 740 ms to 8-32 ms.
 
 - **`lila run` uses about 8 MB less** (82 to 74 MB with one worker, Linux/macOS): it replaces itself with a process without the command line tools.
 - **`HTTPException`** with any status answers JSON to API clients and keeps its text on 403/404 (it was replaced by "Resource not found"). An uncaught `IntegrityError` answers 409 instead of 500.
@@ -32,13 +29,31 @@ All notable changes to Lila Framework. The format follows
 
 ### Fixed
 
+- **Google Authenticator could not be turned on (admin and `lila auth`)**: the session drops keys named `secret`, so the enrolment page had no QR code and every code was rejected. A new administrator could not get into the panel with `ADMIN_2FA=true`. The admin is fixed by upgrading. Projects created with an earlier `lila auth` have their own copy: in `app/routes/web/authenticated/profile.py` rename the key `"secret"` to `"setup_key"` in the `Session.set_async` call of `setup_2fa` and in the two reads of `pending` in `enable_2fa`.
+- **`lila auth` 2FA screens** are translated (en, es, pt, zh); `lila doctor` warned about 25 missing texts in every new project.
 - **WebSocket with Redis and several hubs**: a broadcast of one hub also reached the clients of the other hubs.
 - **`Depends`**: when a dependency failed, the generators already open were not closed.
 - **Desktop shutdown**: closing the window ended the process before `on_shutdown` ran and the database was closed. This applies to `lila desktop dev` and to new builds. The app can also be opened again as soon as it has closed its database; before the process ended, a new start was ignored.
 - **Model cache**: a read that started before a write could store its old result after it, and the next reads got it for up to `MODEL_CACHE_TTL` seconds.
 - **`MODEL_CACHE_TTL=0`** turns the model cache off; it was treated as 5.
 - **SSE `Channel`**: channels created per user or per order (`Channel(f"user:{id}")`) stayed in memory for ever, with one thread each when Redis was used. The last 1,000 with `history` are kept for clients that reconnect.
-- **`lila.__version__`** matches the package version.
+- **`lila.__version__`** matches the package version, and `lila init` writes that version in `requirements.txt` (it was `>=2.2.0`, which does not have what a new project uses).
+
+## [2.2.10] — 2026-12-24
+
+### Added
+
+- **`CACHE_DRIVER=mmap`**: memory shared by the workers of one machine, with the standard library only. Cache entries, rate limits, 2FA replay windows, server-side sessions and model invalidation are one for all of them. Survives killed or frozen workers, a full `/dev/shm` and a deleted file; falls back to per-process memory with one warning.
+- **`CACHE_DRIVER=auto`, the new default**: `memory` with one worker and in desktop apps (no change), `mmap` with two or more. Projects with `CACHE_DRIVER="memory"` in `.env` keep it: change it to `auto` to share the cache between workers.
+- **`BaseModel.update_if_async(id, expected, values)`**: atomic compare-and-set.
+- **`TwoFactor.use_backup_code_async(row, code)`**: verifies and spends a recovery code in one step.
+
+### Changed
+
+- **`CACHE_DRIVER=sqlite`**: async reads and writes that arrive together travel in one batch and one transaction. In a benchmark with 2 workers, requests with a rate limit went from about 4,000 to 12,000-13,000 per second and their p99 from 740 ms to 8-32 ms.
+
+### Fixed
+
 - **2FA recovery codes (admin and `lila auth`)**: parallel requests could use the same code several times, and codes already spent could become valid again when two different ones were used at once. Projects created with an earlier `lila auth` have their own copy of the route: in `app/routes/web/auth/login.py` replace `TwoFactor.verify_backup_code(...)` and the `User.update_async(...)` that follows with `valid = await TwoFactor.use_backup_code_async(user, code)`.
 - **SQLite files opened by several workers at once** (cache, tasks and tokens, desktop reports): the first start could fail with `database is locked`, because SQLite does not wait while it switches a new file to WAL.
 - **Model cache with several workers**: a write in one worker is visible in the others at once with `auto`/`mmap`; before, they could answer with old data for up to `MODEL_CACHE_TTL` seconds.

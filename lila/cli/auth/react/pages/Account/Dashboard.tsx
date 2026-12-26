@@ -1,24 +1,42 @@
+// view:profile
 import { Link, useT } from "@lila";
+// /view
+// view:!profile
+import { useT } from "@lila";
+// /view
 import type { ReactElement } from "react";
 import AppShell from "../../components/AppShell";
 import type { SessionUser } from "../../components/Auth";
+// view:profile
 import { Badge, Card } from "../../components/ui";
+// /view
+// view:!profile
+import { Card } from "../../components/ui";
+// /view
 
+// view:profile
 interface TwoFactorInfo {
   enabled: boolean;
   backup_codes_remaining: number;
 }
+// /view
 
 // GET /dashboard (login_required) -> react_render(request, "Account/Dashboard", {"user": session, "two_factor": ...})
 export default function Dashboard({
   user,
+  // view:profile
   two_factor,
+  // /view
 }: {
   user: SessionUser;
+  // view:profile
   two_factor?: TwoFactorInfo;
+  // /view
 }) {
   const t = useT();
+  // view:profile
   const enabled = Boolean(two_factor?.enabled);
+  // /view
   return (
     <div className="space-y-6">
       <Card>
@@ -28,6 +46,7 @@ export default function Dashboard({
         <p className="text-sm text-muted-foreground">{user.email}</p>
       </Card>
 
+      {/* view:profile */}
       <Card
         title={
           <span className="flex items-center gap-2">
@@ -48,6 +67,7 @@ export default function Dashboard({
           </Link>
         }
       />
+      {/* /view */}
     </div>
   );
 }

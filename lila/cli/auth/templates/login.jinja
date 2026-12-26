@@ -35,9 +35,11 @@
                 <div class="flex items-center justify-between mb-1.5">
                     <label for="password"
                         class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">{{ translate['password'] | default('Password') }}</label>
+                    {# view:password #}
                     <a href="/forgot-password" class="text-xs text-lila-700 dark:text-lila-300 hover:underline">
                         {{ translate['forgot your password'] | default('Forgot password?') }}
                     </a>
+                    {# /view #}
                 </div>
                 <x-input type="password" id="password" name="password" placeholder="••••••••" required password-toggle />
             </div>
@@ -47,6 +49,7 @@
                 {{ translate['sign_in'] | default(translate['login'] | default('Sign In')) }}
             </x-button>
 
+            {# view:register #}
             <div class="text-center pt-3 border-t border-slate-100 dark:border-slate-800 mt-4">
                 <p class="text-xs text-slate-500">
                     {{ translate['dont_have_account'] | default("Don't have an account?") }} <a href="/register"
@@ -54,6 +57,7 @@
                         {{ translate['create account'] | default('Create account') }}</a>
                 </p>
             </div>
+            {# /view #}
         </x-form>
     </x-card>
 </main>

@@ -198,9 +198,24 @@ lila auth
 # Non-interactive examples
 lila auth --yes
 lila auth --react --yes
+
+# Only some views: login (always), register, password, dashboard, profile
+lila auth --views login,dashboard,profile --yes
+
+# Create a user, set a new password or turn off 2FA (lost phone)
+lila auth user --email ana@example.com
+lila auth user --email ana@example.com --reset
+lila auth user --email ana@example.com --disable-2fa
 lila auth --no-routes --yes</code></pre>
         </div>
       </div>
+
+      <p>
+        What you leave out has no route, file or link, and signing in goes to the first private page there is
+        (<code>/dashboard</code>, <code>/profile</code> or <code>/</code>). Without <code>register</code>, OAuth
+        only accepts people who already have a user. To change the choice later, run the command again with the
+        complete list: files you edited are kept as <code>.bak</code>.
+      </p>
 
       <p>
         The scaffold creates <code>app/routes/web/auth/</code> (login + 2FA challenge, register, logout,

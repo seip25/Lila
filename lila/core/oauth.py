@@ -300,8 +300,13 @@ class OAuth:
         user_model: Optional[Type] = None,
         redirect_to: str = "/dashboard",
         login_url: str = "/login",
+        allow_signup: bool = True,
     ) -> None:
-        """Mounts /auth/{provider} and /auth/{provider}/callback in 1 line."""
+        """
+        Mounts /auth/{provider} and /auth/{provider}/callback in 1 line.
+
+        ``allow_signup=False``: only people who already have a user can sign in (internal apps).
+        """
 
         @router.get("/auth/{provider}")
         async def oauth_redirect(request: Request, provider: str):
@@ -383,6 +388,8 @@ class OAuth:
                     oauth_id=profile["id"],
                     avatar_url=profile.get("avatar_url") or user_dict.get("avatar_url"),
                 )
+            elif not allow_signup:
+                return RedirectResponse(f"{login_url}?error=account_not_found")
             else:
                 # Register new user
                 rand_pwd = await PasswordHasher.hash_async(secrets.token_urlsafe(32))

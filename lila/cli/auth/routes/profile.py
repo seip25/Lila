@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 router = Router(middlewares=[login_required])
 
 _SETUP_2FA_COOKIE = "auth_2fa_setup"
+_PENDING_KEY = "setup_key"  # Session drops keys such as "secret"
 
 
 class UpdateProfileModel(BaseModel):
@@ -120,7 +121,7 @@ async def setup_2fa(request: Request):
         "qr_svg": qr_svg,
     })
     await Session.set_async(
-        {"user_id": user_id, "secret": secret},
+        {"user_id": user_id, _PENDING_KEY: secret},
         response,
         cookie_name=_SETUP_2FA_COOKIE,
         max_age=600,
@@ -136,14 +137,14 @@ async def enable_2fa(request: Request):
         return JSONResponse({"success": False, "msg": Translate.t(key="Authentication required", request=request)}, status_code=401)
 
     pending = await Session.get(request, cookie_name=_SETUP_2FA_COOKIE, max_age=600)
-    if not isinstance(pending, dict) or pending.get("user_id") != user_id or not pending.get("secret"):
+    if not isinstance(pending, dict) or pending.get("user_id") != user_id or not pending.get(_PENDING_KEY):
         return JSONResponse(
             {"success": False, "msg": Translate.t(key="2FA setup session expired. Start setup again.", request=request)},
             status_code=400,
         )
 
     code = request.state.data.code.strip()
-    secret = str(pending["secret"])
+    secret = str(pending[_PENDING_KEY])
     if not await TwoFactor.verify_code_async(secret, code, subject=f"user-setup:{user_id}"):
         return JSONResponse(
             {"success": False, "msg": Translate.t(key="Invalid 6-digit code from Google Authenticator", request=request)},

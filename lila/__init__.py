@@ -7,7 +7,7 @@ Imports are lazy (PEP 562): ``import lila`` stays lightweight, while
 ``from lila import App, Router, Cache`` keeps working exactly as before.
 """
 
-__version__ = "2.2.10"
+__version__ = "2.3.0"
 
 _LAZY_ATTRS = {
     "App": ("lila.core.app", "App"),

@@ -1,4 +1,9 @@
+// view:password|register
 import { Link, useT, visit } from "@lila";
+// /view
+// view:!password|register
+import { useT, visit } from "@lila";
+// /view
 import { useState } from "react";
 import { Form, Input, SubmitButton } from "../../components/ui";
 import { AuthCard, nextUrl, OAuthButtons, type Provider } from "../../components/Auth";
@@ -84,13 +89,17 @@ export default function Login({
           required
           autoComplete="current-password"
           placeholder="••••••••"
+          // view:password
           aside={<Link href="/forgot-password" className="lila-link text-xs">{t("forgot your password", "Forgot password?")}</Link>}
+          // /view
         />
         <SubmitButton loadingText={t("loading", "Loading...")}>{t("sign_in", "Sign In")}</SubmitButton>
+        {/* view:register */}
         <p className="border-t border-border pt-3 text-center text-xs text-muted-foreground">
           {t("dont_have_account", "Don't have an account?")}{" "}
           <Link href="/register" className="lila-link font-semibold">{t("create account", "Create account")}</Link>
         </p>
+        {/* /view */}
       </Form>
     </AuthCard>
   );
