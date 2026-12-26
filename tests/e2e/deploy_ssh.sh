@@ -6,6 +6,16 @@ set -euo pipefail
 
 WORK="$(mktemp -d)"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+# The end of the output also goes to a public annotation of the run.
+exec > >(tee "$WORK/out.log") 2>&1
+report() {
+  local status=$?
+  [ "$status" = "0" ] && return
+  sleep 1
+  tail -n 25 "$WORK/out.log" | cut -c1-300 | sed -e 's/%/%25/g' -e 's/\r//g' -e 's/\x1b\[[0-9;]*m//g' \
+    | awk 'BEGIN { printf "::error title=deploy::" } { printf "%s%%0A", $0 } END { print "" }'
+}
+trap report EXIT
 ok() { echo "PASS  $*"; }
 bad() { echo "FAIL  $*"; exit 1; }
 same() { [ "$2" = "$3" ] && ok "$1" || bad "$1: expected '$3', got '$2'"; }
